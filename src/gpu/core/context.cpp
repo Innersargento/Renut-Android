@@ -172,6 +172,9 @@ bool GpuBackend::SetupContext() {
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume shadow map resolution: {}/4 of the guest's", targets.shadow_scale_);
   targets.internal_scale_ = 4 - uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume internal resolution: {}/4 of the guest's", targets.internal_scale_);
+  targets.ReadReflectionOption();
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume water reflections: {}",
+              targets.reflection_off_ ? std::string("off") : std::format("{}/4 of the guest's", targets.reflection_scale_));
   {
     const int32_t msaa = std::clamp(renut::GetSettings().msaa.Get(), 0, 2);
     targets.msaa_samples_ = msaa == 1 ? 2u : msaa == 2 ? 4u : 1u;

@@ -40,6 +40,20 @@ final class RuntimeOptions {
     static final String GRASS_DISTANCE = "renut_grass_distance";
     static final String[] GRASS_DISTANCES = {"Off", "0.5x", "1x", "2x", "4x", "8x"};
 
+    /** The water reflections (gpu/targets/targets.cpp): Off, Half, the game's size or twice it; followed live. */
+    static final String REFLECTIONS = "renut_reflection_resolution";
+    static final String[] REFLECTION_LEVELS = {"Off", "Half", "Game", "2x"};
+
+    /** A reflection level's label. */
+    static String reflectionLabel(Context context, String value) {
+        switch (value) {
+            case "Off": return context.getString(R.string.reflections_off);
+            case "Half": return context.getString(R.string.reflections_half);
+            case "Game": return context.getString(R.string.field_of_view_original);
+            default: return value;
+        }
+    }
+
     /** A detail or grass distance's label: the game's own, Max, Off, or its multiple. */
     static String distanceLabel(Context context, String value) {
         switch (value) {
@@ -162,7 +176,7 @@ final class RuntimeOptions {
 
     static void set(Context context, String key, String value) throws IOException {
         boolean text = key.equals("log_level") || key.equals(CHEAT_SKIN) || key.equals(ASPECT_RATIO)
-            || key.equals(LOD_DISTANCE) || key.equals(GRASS_DISTANCE);
+            || key.equals(LOD_DISTANCE) || key.equals(GRASS_DISTANCE) || key.equals(REFLECTIONS);
         boolean fps = false;
         if (key.equals(FPS_TARGET)) {
             try {
@@ -180,7 +194,8 @@ final class RuntimeOptions {
             || key.equals(ASPECT_RATIO) && java.util.Arrays.asList(ASPECT_RATIOS).contains(value)
             || key.equals(FIELD_OF_VIEW) && java.util.Arrays.asList(FIELDS_OF_VIEW).contains(value)
             || key.equals(LOD_DISTANCE) && java.util.Arrays.asList(LOD_DISTANCES).contains(value)
-            || key.equals(GRASS_DISTANCE) && java.util.Arrays.asList(GRASS_DISTANCES).contains(value)))
+            || key.equals(GRASS_DISTANCE) && java.util.Arrays.asList(GRASS_DISTANCES).contains(value)
+            || key.equals(REFLECTIONS) && java.util.Arrays.asList(REFLECTION_LEVELS).contains(value)))
             throw new IllegalArgumentException("Opção inválida: " + key);
         File file = config(context);
         List<String> lines = file.isFile()

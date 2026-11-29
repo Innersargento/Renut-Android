@@ -291,6 +291,11 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       return true;
     }
   }
+  // Reflections Off (renut_reflection_resolution): nothing is drawn into the water reflection; its clears still
+  // run, so the water reflects the colour the game clears it to.
+  if (backend.targets.reflection_off_ && ((color_count && colors[0]->reflection) || (depth && depth->reflection))) {
+    return true;
+  }
   // Debug (plume-bind 16): drop depth-only draws - the shadow casters - to
   // price them.
   if ((backend.recorder.bind_skip_ & 16) && !color_count) return true;

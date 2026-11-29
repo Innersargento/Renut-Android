@@ -147,6 +147,9 @@
     <string name="settings_grass_distance">Distancia de la hierba</string>
     <string name="lod_distance_max">Máxima</string>
     <string name="grass_distance_off">Desactivada</string>
+    <string name="settings_reflections">Reflejos del agua</string>
+    <string name="reflections_off">Desactivados</string>
+    <string name="reflections_half">Mitad</string>
     <string name="settings_shadow_quality">Calidad de sombras</string>
     <string name="shadow_quality_full">Completa</string>
     <string name="shadow_quality_medium">Media · 3/4</string>

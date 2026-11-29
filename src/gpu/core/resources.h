@@ -28,6 +28,9 @@ struct Target {
   // Samples per pixel of the image (the MSAA type of the surface the game made, within renut_msaa and what the device
   // draws): its colour is resolved by resolveTextureRegion and its depth by depth_resolve_ms.comp, never copied.
   uint32_t samples = 1;
+  // The water reflection's colour or depth (Targets::IsReflection): drawn at the reflection option's scale, and
+  // its draws dropped while the option is Off.
+  bool reflection = false;
   // A depth resolve took this target's image for its texture (AliasDepthResolve):
   // the key of the resolve holding it and the image itself, so a draw that uses
   // the surface again without clearing all of it gets the contents copied back.

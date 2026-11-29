@@ -375,8 +375,16 @@ Target* Targets::SurfaceTarget(uint32_t slot) {
   // The dynamic shadow maps are the only D24S8 depth surfaces (the scene's is
   // D24FS8) of this size: drawn at the shadow quality's fraction of it.
   uint32_t scale = 4;
+  // The water reflection: the game makes its colour and depth 320x180 (180 rows padded to 192), 4x
+  // multisampled, the only multisampled surfaces of a quarter of the screen or less (the scene's are the
+  // screen's; the bloom and depth of field buffers of that size are single-sampled). Ported from reNut PC
+  // (gpu/render/graphics_options.cpp, IsReflection).
+  const bool reflection = ((s.surface_info >> 16) & 3) != 0 && width * 4 <= widescreen::ScreenWidth() + 127 &&
+                          height <= 192;
   if (depth && format == 0 && shadow_scale_ != 4 && std::min(width, height) >= 640) {
     scale = shadow_scale_;
+  } else if (reflection) {
+    scale = reflection_scale_;
   } else if (internal_scale_ != 4 && widescreen::IsScreenWidth(width) && height >= 704 && height <= 736) {
     // The scene's colour and depth: the internal resolution option.
     scale = internal_scale_;
@@ -420,6 +428,7 @@ Target* Targets::SurfaceTarget(uint32_t slot) {
   target.depth = depth;
   target.scale = scale;
   target.samples = samples;
+  target.reflection = reflection;
   target.layout = RenderTextureLayout::UNKNOWN;
   target.surface = s.object;
   target.surface_info = s.info & ~0xFFFu;
@@ -528,9 +537,10 @@ void Targets::RefreshQuality() {
   const uint32_t internal = 4 - uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
   const int32_t msaa = std::clamp(renut::GetSettings().msaa.Get(), 0, 2);
   const uint32_t samples = msaa == 1 ? 2u : msaa == 2 ? 4u : 1u;
-  if (shadow == shadow_scale_ && internal == internal_scale_ && samples == msaa_samples_) return;
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume quality changed: shadow maps {}/4, scene {}/4, up to {}x samples; surface targets rebuilt",
-              shadow, internal, samples);
+  const bool reflection_changed = ReadReflectionOption();
+  if (shadow == shadow_scale_ && internal == internal_scale_ && samples == msaa_samples_ && !reflection_changed) return;
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume quality changed: shadow maps {}/4, scene {}/4, reflections {}/4, up to {}x samples; surface targets rebuilt",
+              shadow, internal, reflection_scale_, samples);
   shadow_scale_ = shadow;
   internal_scale_ = internal;
   msaa_samples_ = samples;
@@ -551,6 +561,15 @@ void Targets::RefreshQuality() {
   // were read from guest memory, which no resolve writes. One whose surface now has another scale is made again by the next resolve into
   // it (GetResolved).
   ++object_epoch_;
+}
+
+bool Targets::ReadReflectionOption() {
+  const std::string option = renut::GetSettings().reflection_resolution.Get();
+  const uint32_t scale = option == "Half" ? 2u : option == "2x" ? 8u : 4u;
+  reflection_off_ = option == "Off";
+  if (scale == reflection_scale_) return false;
+  reflection_scale_ = scale;
+  return true;
 }
 
 std::string Targets::SurfaceReport() {

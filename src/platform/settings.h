@@ -88,6 +88,11 @@ class Settings final : public rex::SettingOwner {
               "Internal resolution of the scene: 0 full, 1 three quarters (960x540), 2 half (640x360) of "
                "the guest's 1280x720. The scene's colour and depth surfaces are drawn smaller, resolved "
                "smaller and shown stretched. Read at start.", rex::Range{0, 2});
+  REX_SETTING(std::string, reflection_resolution, "Game",
+              "The water reflections (gpu/targets/targets.cpp): Game draws them at the game's size (a quarter of the "
+               "screen, 320x180), Half at half of it, 2x at twice (sharper, four times the pixels), Off not at all "
+               "(the water reflects only the colour the game clears them to). Followed live.",
+              rex::Allowed("Off", "Half", "Game", "2x"));
   REX_SETTING(std::string, aspect_ratio, "16:9",
               "Aspect ratio the game renders at (guest/widescreen.cpp): the height stays 720 and the width grows, "
                "so a wider screen sees more of the world at the sides and the interface stays centred at 16:9. "

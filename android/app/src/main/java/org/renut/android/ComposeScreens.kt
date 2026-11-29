@@ -777,6 +777,10 @@ private val SKIN_LABELS = listOf(
     var grass by remember {
         mutableStateOf(RuntimeOptions.GRASS_DISTANCES.indexOf(activity.uiRuntimeOption(RuntimeOptions.GRASS_DISTANCE, "1x")).let { if (it < 0) 2 else it })
     }
+    val reflectionLabels = RuntimeOptions.REFLECTION_LEVELS.map { RuntimeOptions.reflectionLabel(activity, it) }
+    var reflections by remember {
+        mutableStateOf(RuntimeOptions.REFLECTION_LEVELS.indexOf(activity.uiRuntimeOption(RuntimeOptions.REFLECTIONS, "Game")).let { if (it < 0) 2 else it })
+    }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.Top) {
@@ -874,6 +878,11 @@ private val SKIN_LABELS = listOf(
                     val level = grassLabels.indexOf(choice).coerceAtLeast(0)
                     grass = level
                     activity.uiSetRuntimeOption(RuntimeOptions.GRASS_DISTANCE, RuntimeOptions.GRASS_DISTANCES[level])
+                }
+                SingleChoiceSelector(stringResource(R.string.settings_reflections), reflectionLabels[reflections], reflectionLabels, !busy) { choice ->
+                    val level = reflectionLabels.indexOf(choice).coerceAtLeast(0)
+                    reflections = level
+                    activity.uiSetRuntimeOption(RuntimeOptions.REFLECTIONS, RuntimeOptions.REFLECTION_LEVELS[level])
                 }
                 SingleChoiceSelector(stringResource(R.string.settings_msaa), msaaLevels[msaa],
                     msaaLevels, !busy) { choice ->
@@ -1328,6 +1337,9 @@ private val SidebarWidth = 360.dp
     var grass by remember {
         mutableStateOf(RuntimeOptions.GRASS_DISTANCES.indexOf(activity.uiGraphicsOption(RuntimeOptions.GRASS_DISTANCE, "1x")).let { if (it < 0) 2 else it })
     }
+    var reflections by remember {
+        mutableStateOf(RuntimeOptions.REFLECTION_LEVELS.indexOf(activity.uiGraphicsOption(RuntimeOptions.REFLECTIONS, "Game")).let { if (it < 0) 2 else it })
+    }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SidebarToggle(Icons.Default.Sync, stringResource(R.string.settings_vsync), vsyncOn) {
             vsyncOn = it
@@ -1347,6 +1359,11 @@ private val SidebarWidth = 360.dp
             RuntimeOptions.GRASS_DISTANCES.map { RuntimeOptions.distanceLabel(activity, it) }) {
             grass = it
             activity.uiSetGraphicsOption(RuntimeOptions.GRASS_DISTANCE, RuntimeOptions.GRASS_DISTANCES[it])
+        }
+        SidebarChoiceText(stringResource(R.string.settings_reflections), reflections,
+            RuntimeOptions.REFLECTION_LEVELS.map { RuntimeOptions.reflectionLabel(activity, it) }) {
+            reflections = it
+            activity.uiSetGraphicsOption(RuntimeOptions.REFLECTIONS, RuntimeOptions.REFLECTION_LEVELS[it])
         }
         SidebarChoice(stringResource(R.string.settings_internal_resolution), resolution,
             listOf(R.string.internal_resolution_full, R.string.internal_resolution_three_quarters, R.string.internal_resolution_half)) {

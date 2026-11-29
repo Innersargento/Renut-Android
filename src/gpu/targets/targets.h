@@ -44,6 +44,12 @@ struct Targets {
   uint32_t shadow_scale_ = 4;
   // The same for the scene's own 1280x720 colour and depth surfaces.
   uint32_t internal_scale_ = 4;
+  // The same for the water reflection's surfaces (renut_reflection_resolution): 2 Half, 4 Game, 8 2x; and
+  // whether its draws are dropped (Off, drawn at 4).
+  uint32_t reflection_scale_ = 4;
+  bool reflection_off_ = false;
+  // Reads renut_reflection_resolution into the two fields above; true when the scale changed.
+  bool ReadReflectionOption();
   // The most samples a surface gets (renut_msaa): 1 off, 2 or 4.
   uint32_t msaa_samples_ = 1;
   uint64_t texture_budget_ = 0;
