@@ -96,6 +96,16 @@ class Settings final : public rex::SettingOwner {
   REX_SETTING(rex::i32, field_of_view, 100,
               "Field of view, in percent of the game's own (guest/field_of_view.cpp): 100 is the game's, up to 150 "
                "shows more of the world. Cutscenes widen too. Followed live.", rex::Range{100, 150});
+  REX_SETTING(std::string, lod_distance, "1x",
+              "How far models keep their detailed meshes (guest/lod.cpp): 1x is the game's, 0.5x switches to the "
+               "simpler ones twice as near (less to draw), 2x and 4x that many times farther away (less pop-in), "
+               "Max always draws the most detailed. Followed live.",
+              rex::Allowed("0.5x", "1x", "2x", "4x", "Max"));
+  REX_SETTING(std::string, grass_distance, "1x",
+              "How far the level's grass is drawn, and its density kept (guest/lod.cpp): 1x is the game's, 0.5x "
+               "half as far, 2x, 4x and 8x that many times farther (less pop-in, more grass to draw), Off draws "
+               "none. Followed live.",
+              rex::Allowed("Off", "0.5x", "1x", "2x", "4x", "8x"));
   REX_SETTING(bool, plume_precompile, true,
               "Record every pipeline the game uses (files/plume-recipes.bin) and build them all at the "
                "next start; a scene load waits until they are built. Not in low-memory mode, which only "

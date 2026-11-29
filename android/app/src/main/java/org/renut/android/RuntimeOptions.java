@@ -33,6 +33,23 @@ final class RuntimeOptions {
     static final String FIELD_OF_VIEW = "renut_field_of_view";
     static final String[] FIELDS_OF_VIEW = {"100", "110", "120", "130", "140", "150"};
 
+    /** How far models keep their detailed meshes (guest/lod.cpp); 1x is the game's; followed live. */
+    static final String LOD_DISTANCE = "renut_lod_distance";
+    static final String[] LOD_DISTANCES = {"0.5x", "1x", "2x", "4x", "Max"};
+    /** How far the level's grass is drawn (guest/lod.cpp); 1x is the game's, Off draws none; followed live. */
+    static final String GRASS_DISTANCE = "renut_grass_distance";
+    static final String[] GRASS_DISTANCES = {"Off", "0.5x", "1x", "2x", "4x", "8x"};
+
+    /** A detail or grass distance's label: the game's own, Max, Off, or its multiple. */
+    static String distanceLabel(Context context, String value) {
+        switch (value) {
+            case "1x": return context.getString(R.string.field_of_view_original);
+            case "Max": return context.getString(R.string.lod_distance_max);
+            case "Off": return context.getString(R.string.grass_distance_off);
+            default: return value;
+        }
+    }
+
     /** A field of view's label: the game's own, or its percentage. */
     static String fieldOfViewLabel(Context context, String value) {
         return value.equals("100") ? context.getString(R.string.field_of_view_original) : value + "%";
@@ -144,7 +161,8 @@ final class RuntimeOptions {
     }
 
     static void set(Context context, String key, String value) throws IOException {
-        boolean text = key.equals("log_level") || key.equals(CHEAT_SKIN) || key.equals(ASPECT_RATIO);
+        boolean text = key.equals("log_level") || key.equals(CHEAT_SKIN) || key.equals(ASPECT_RATIO)
+            || key.equals(LOD_DISTANCE) || key.equals(GRASS_DISTANCE);
         boolean fps = false;
         if (key.equals(FPS_TARGET)) {
             try {
@@ -160,7 +178,9 @@ final class RuntimeOptions {
                 && (value.equals("0") || value.equals("1") || value.equals("2"))
             || key.equals(CHEAT_SKIN) && java.util.Arrays.asList(SKINS).contains(value)
             || key.equals(ASPECT_RATIO) && java.util.Arrays.asList(ASPECT_RATIOS).contains(value)
-            || key.equals(FIELD_OF_VIEW) && java.util.Arrays.asList(FIELDS_OF_VIEW).contains(value)))
+            || key.equals(FIELD_OF_VIEW) && java.util.Arrays.asList(FIELDS_OF_VIEW).contains(value)
+            || key.equals(LOD_DISTANCE) && java.util.Arrays.asList(LOD_DISTANCES).contains(value)
+            || key.equals(GRASS_DISTANCE) && java.util.Arrays.asList(GRASS_DISTANCES).contains(value)))
             throw new IllegalArgumentException("Opção inválida: " + key);
         File file = config(context);
         List<String> lines = file.isFile()

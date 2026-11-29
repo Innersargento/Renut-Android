@@ -769,6 +769,14 @@ private val SKIN_LABELS = listOf(
     var fov by remember {
         mutableStateOf(RuntimeOptions.FIELDS_OF_VIEW.indexOf(activity.uiRuntimeOption(RuntimeOptions.FIELD_OF_VIEW, "100")).coerceAtLeast(0))
     }
+    val lodLabels = RuntimeOptions.LOD_DISTANCES.map { RuntimeOptions.distanceLabel(activity, it) }
+    var lod by remember {
+        mutableStateOf(RuntimeOptions.LOD_DISTANCES.indexOf(activity.uiRuntimeOption(RuntimeOptions.LOD_DISTANCE, "1x")).let { if (it < 0) 1 else it })
+    }
+    val grassLabels = RuntimeOptions.GRASS_DISTANCES.map { RuntimeOptions.distanceLabel(activity, it) }
+    var grass by remember {
+        mutableStateOf(RuntimeOptions.GRASS_DISTANCES.indexOf(activity.uiRuntimeOption(RuntimeOptions.GRASS_DISTANCE, "1x")).let { if (it < 0) 2 else it })
+    }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.Top) {
@@ -856,6 +864,16 @@ private val SKIN_LABELS = listOf(
                     val level = fovLabels.indexOf(choice).coerceAtLeast(0)
                     fov = level
                     activity.uiSetRuntimeOption(RuntimeOptions.FIELD_OF_VIEW, RuntimeOptions.FIELDS_OF_VIEW[level])
+                }
+                SingleChoiceSelector(stringResource(R.string.settings_lod_distance), lodLabels[lod], lodLabels, !busy) { choice ->
+                    val level = lodLabels.indexOf(choice).coerceAtLeast(0)
+                    lod = level
+                    activity.uiSetRuntimeOption(RuntimeOptions.LOD_DISTANCE, RuntimeOptions.LOD_DISTANCES[level])
+                }
+                SingleChoiceSelector(stringResource(R.string.settings_grass_distance), grassLabels[grass], grassLabels, !busy) { choice ->
+                    val level = grassLabels.indexOf(choice).coerceAtLeast(0)
+                    grass = level
+                    activity.uiSetRuntimeOption(RuntimeOptions.GRASS_DISTANCE, RuntimeOptions.GRASS_DISTANCES[level])
                 }
                 SingleChoiceSelector(stringResource(R.string.settings_msaa), msaaLevels[msaa],
                     msaaLevels, !busy) { choice ->
@@ -1304,6 +1322,12 @@ private val SidebarWidth = 360.dp
     var fov by remember {
         mutableStateOf(RuntimeOptions.FIELDS_OF_VIEW.indexOf(activity.uiGraphicsOption(RuntimeOptions.FIELD_OF_VIEW, "100")).coerceAtLeast(0))
     }
+    var lod by remember {
+        mutableStateOf(RuntimeOptions.LOD_DISTANCES.indexOf(activity.uiGraphicsOption(RuntimeOptions.LOD_DISTANCE, "1x")).let { if (it < 0) 1 else it })
+    }
+    var grass by remember {
+        mutableStateOf(RuntimeOptions.GRASS_DISTANCES.indexOf(activity.uiGraphicsOption(RuntimeOptions.GRASS_DISTANCE, "1x")).let { if (it < 0) 2 else it })
+    }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SidebarToggle(Icons.Default.Sync, stringResource(R.string.settings_vsync), vsyncOn) {
             vsyncOn = it
@@ -1313,6 +1337,16 @@ private val SidebarWidth = 360.dp
             RuntimeOptions.FIELDS_OF_VIEW.map { RuntimeOptions.fieldOfViewLabel(activity, it) }) {
             fov = it
             activity.uiSetGraphicsOption(RuntimeOptions.FIELD_OF_VIEW, RuntimeOptions.FIELDS_OF_VIEW[it])
+        }
+        SidebarChoiceText(stringResource(R.string.settings_lod_distance), lod,
+            RuntimeOptions.LOD_DISTANCES.map { RuntimeOptions.distanceLabel(activity, it) }) {
+            lod = it
+            activity.uiSetGraphicsOption(RuntimeOptions.LOD_DISTANCE, RuntimeOptions.LOD_DISTANCES[it])
+        }
+        SidebarChoiceText(stringResource(R.string.settings_grass_distance), grass,
+            RuntimeOptions.GRASS_DISTANCES.map { RuntimeOptions.distanceLabel(activity, it) }) {
+            grass = it
+            activity.uiSetGraphicsOption(RuntimeOptions.GRASS_DISTANCE, RuntimeOptions.GRASS_DISTANCES[it])
         }
         SidebarChoice(stringResource(R.string.settings_internal_resolution), resolution,
             listOf(R.string.internal_resolution_full, R.string.internal_resolution_three_quarters, R.string.internal_resolution_half)) {
