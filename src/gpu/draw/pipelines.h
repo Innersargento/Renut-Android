@@ -37,6 +37,9 @@ struct Pipelines {
   static uint64_t ProgramKey(const RenderGraphicsPipelineDesc& desc);
   // Takes a finished job's numbers into the stats and out of pending_programs_.
   void CountJob(const PipelineJob& job);
+  // A draw that has neither its pipeline nor a stand-in is never dropped (a missing object flickers): the command
+  // thread builds the job itself, or waits for the worker already building it. Returns with job.done set.
+  void BuildNow(PipelineJob& job);
   std::vector<std::thread> pipeline_workers_;
   bool stop_pipeline_worker_ = false;
   void StartPipelineWorker();

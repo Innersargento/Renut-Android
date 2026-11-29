@@ -6,7 +6,6 @@
 #include "guest/widescreen.h"
 
 #include <chrono>
-#include <thread>
 
 namespace renut::gpu {
 
@@ -1671,32 +1670,14 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
                       vs->ucode_data_hash(), ps ? ps->ucode_data_hash() : 0);
         }
       };
-      // A draw with neither its pipeline nor a stand-in waits for its job within the frame's budget
-      // (renut_plume_pipeline_wait_ms) instead of going undrawn: dropped, it was missing from the screen for as
-      // many frames as the compile took, which on a driver that compiles slowly (Samsung's) showed as a flicker.
-      auto wait_for = [&](PipelineJob& job) {
-        if (job.done.load(std::memory_order_acquire)) return true;
-        if (wait_spent_us_ >= wait_budget_us_) return false;
-        const auto start = std::chrono::steady_clock::now();
-        const auto deadline = start + std::chrono::microseconds(wait_budget_us_ - wait_spent_us_);
-        bool done = false;
-        while (!(done = job.done.load(std::memory_order_acquire)) && std::chrono::steady_clock::now() < deadline) {
-          std::this_thread::sleep_for(std::chrono::microseconds(100));
-        }
-        wait_spent_us_ += uint64_t(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
-        if (done) ++backend.stats_.pipeline_waits;
-        return done;
-      };
       auto pending = pending_pipelines_.find(key);
       if (pending != pending_pipelines_.end()) {
         if (!pending->second->done.load(std::memory_order_acquire)) {
           missed(*pending->second);
           if (!use_standin(pending->second->family)) {
-            if (!wait_for(*pending->second)) {
-              ++backend.stats_.pipeline_skips;
-              return backend.shaders.Drop("pipeline compiling", vs, ps);
-            }
+            // Never dropped: a draw missing for the frames a compile takes is a flicker (slow drivers: ARM's,
+            // Samsung's). The frame waits for the pipeline instead.
+            backend.pipelines.BuildNow(*pending->second);
             take_finished(pending);
           }
         } else {
@@ -1762,18 +1743,18 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           backend.pipelines.StartPipelineWorker();
           ++backend.pipelines.pending_programs_[program];
           const auto queued = pending_pipelines_.emplace(key, job).first;
-          {
-            std::lock_guard lock(backend.pipelines.pipeline_mutex_);
-            (!looked_up && backend.pipelines.lookup_on_workers_ ? backend.pipelines.pipeline_lookup_queue_
-             : covered                        ? backend.pipelines.pipeline_queue_
-                                              : backend.pipelines.pipeline_urgent_queue_).push_back(std::move(job));
-          }
-          backend.pipelines.pipeline_ready_.notify_all();
-          if (!covered) {
-            if (!wait_for(*queued->second)) {
-              ++backend.stats_.pipeline_skips;
-              return backend.shaders.Drop("pipeline compiling", vs, ps);
+          if (covered) {
+            // A stand-in draws meanwhile: the workers build it.
+            {
+              std::lock_guard lock(backend.pipelines.pipeline_mutex_);
+              (!looked_up && backend.pipelines.lookup_on_workers_ ? backend.pipelines.pipeline_lookup_queue_
+                                                                  : backend.pipelines.pipeline_queue_)
+                  .push_back(std::move(job));
             }
+            backend.pipelines.pipeline_ready_.notify_all();
+          } else {
+            // Nothing can draw in its place, and a draw left out is a flicker: built here, now.
+            backend.pipelines.BuildNow(*queued->second);
             take_finished(queued);
           }
         }

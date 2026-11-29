@@ -55,6 +55,8 @@ void Pipelines::StartPipelineWorker() {
             pipeline_queue_.pop_front();
           }
         }
+        // The command thread built it for a draw that could not wait (BuildNow), or is building it now.
+        if (job->taken.exchange(true, std::memory_order_acq_rel)) continue;
         // A job whose draw is missing from the screen competes for the CPU; one
         // that only replaces a stand-in yields to the game further.
         const int wanted = job->urgent ? 4 : 10;
@@ -84,6 +86,7 @@ void Pipelines::StartPipelineWorker() {
             job->found = true;
             finish();
           } else {
+            job->taken.store(false, std::memory_order_release);
             {
               std::lock_guard lock(pipeline_mutex_);
               (job->urgent ? pipeline_urgent_queue_ : pipeline_queue_).push_back(std::move(job));
@@ -99,6 +102,7 @@ void Pipelines::StartPipelineWorker() {
           auto [waiting, first] = compiling_programs_.try_emplace(job->program);
           if (!first) {
             job->waited = true;
+            job->taken.store(false, std::memory_order_release);
             waiting->second.push_back(std::move(job));
             continue;
           }
@@ -143,6 +147,28 @@ void Pipelines::StopPipelineWorker() {
   pipeline_workers_.clear();
   backend.draw.pending_pipelines_.clear();
   pending_programs_.clear();
+}
+
+void Pipelines::BuildNow(PipelineJob& job) {
+  // A worker holds the job only while it looks it up or compiles it, and lets go of it when it queues it again
+  // or parks it behind a sibling of the same program: take it then, or wait out that one compile.
+  while (!job.done.load(std::memory_order_acquire)) {
+    if (!job.taken.exchange(true, std::memory_order_acq_rel)) {
+      job.desc.inputElements = job.elements.data();
+      job.desc.inputSlots = job.slots.data();
+      job.desc.specConstants = job.constants.data();
+      const auto start = std::chrono::steady_clock::now();
+      // The layer asks the driver's cache first and compiles only on a miss (CreatePipelines).
+      try { job.result = CreateGraphicsPipeline(backend.device_, job.desc); }
+      catch (const std::exception& e) { REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline failed at the draw: {}", e.what()); }
+      job.duration_us = uint64_t(
+          std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
+      job.done.store(true, std::memory_order_release);
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+  }
+  ++backend.stats_.pipeline_waits;
 }
 
 void Pipelines::CountJob(const PipelineJob& job) {
@@ -273,10 +299,10 @@ void Pipelines::StartRecipes() {
     recipe_file_ = std::fopen(path.c_str(), "ab");
   }
   if (!recipe_file_) REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume pipeline recipes cannot be written to {}", path);
-  if (backend.low_memory_) {
-    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume pipeline recipes: {} in {}; not built ahead in low-memory mode", recipes->size(), path);
-    return;
-  }
+  // Low-memory mode builds them too, into the driver's cache only: each pipeline is let go of as soon as it is
+  // made (the RAM went to keeping thousands alive), and the draw that needs it later finds it in the cache in
+  // well under a millisecond instead of compiling it in play, which on a slow driver left its draws missing.
+  const bool cache_only = backend.low_memory_;
 
   // One group per program, built by one thread: its first recipe compiles
   // and the others find the program in the cache.
@@ -328,10 +354,12 @@ void Pipelines::StartRecipes() {
   }
   stop_precompile_ = false;
   const uint32_t cores = std::max(1u, std::thread::hardware_concurrency());
-  const uint32_t count = std::clamp(cores * 2 / 3, 2u, 6u);
+  // Each thread holds a compile's working memory: fewer of them in low-memory mode.
+  const uint32_t count = cache_only ? std::clamp(cores / 4, 1u, 2u) : std::clamp(cores * 2 / 3, 2u, 6u);
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume knows {} pipelines ({} programs, {} tags over {} scenes, {} engine pass states) from {}; "
-              "each scene's are built while it loads, on {} threads",
-              recipes->size(), p.groups.size(), tags.size(), p.scene_groups.size(), pass_states, path, count);
+              "each scene's are built while it loads, on {} threads{}",
+              recipes->size(), p.groups.size(), tags.size(), p.scene_groups.size(), pass_states, path, count,
+              cache_only ? ", into the driver's cache only (low-memory mode)" : "");
   recipes->clear();
   p.predicting = true;
   // The threads stay for the whole run: predicted programs (PredictPipelines)
@@ -403,7 +431,7 @@ void Pipelines::StartRecipes() {
           }
           if (!pipeline) {
             ++failed;
-          } else if (!warm) {
+          } else if (!warm && !backend.low_memory_) {
             std::lock_guard lock(prebuilt_mutex_);
             prebuilt_.emplace(key, std::move(pipeline));
           }

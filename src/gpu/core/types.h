@@ -365,6 +365,9 @@ namespace renut::gpu {
     std::vector<RenderSpecConstant> constants;
     std::unique_ptr<RenderPipeline> result;
     std::atomic<bool> done{false};
+    // Held by whoever is building it: a worker for as long as it works on it, or the command thread when a draw
+    // cannot go without it (Pipelines::BuildNow). A worker that finds it held leaves it.
+    std::atomic<bool> taken{false};
     uint64_t duration_us = 0;
     // Pipelines that differ only in the boolean registers share one.
     uint64_t family = 0;

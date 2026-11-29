@@ -60,7 +60,8 @@ void AddLegacyNames(rex::SettingsRegistry& settings) {
   }
   // Removed settings (an empty new name: a value in an old file is ignored). The flat log_level is one of
   // the SDK's own old names.
-  for (const char* removed : {"renut_pace_original_fps", "renut.pace_original_fps", "renut_vsync", "renut.vsync"})
+  for (const char* removed : {"renut_pace_original_fps", "renut.pace_original_fps", "renut_vsync", "renut.vsync",
+                              "renut_plume_pipeline_wait_ms", "renut.plume_pipeline_wait_ms"})
     settings.AddAlias(removed, "");
 }
 
