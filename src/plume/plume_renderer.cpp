@@ -272,6 +272,7 @@ struct VulkanLayerState {
   PFN_vkQueueSubmit queue_submit = nullptr;
   PFN_vkWaitForFences wait_for_fences = nullptr;
   PFN_vkCreateSwapchainKHR create_swapchain = nullptr;
+  PFN_vkCreateRenderPass create_render_pass = nullptr;
   bool installed = false;
   bool cache_control = false;               // VK_EXT_pipeline_creation_cache_control is on
   std::atomic<bool> buffer_address{false};  // buffers get the device address usage
@@ -1969,6 +1970,38 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateComputePipelines(VkDevice device, VkPi
   return CreatePipelines(device, count, infos, allocator, pipelines, layer.create_compute);
 }
 
+// Plume's render passes declare no dependency on what came before them, so the implicit one applies: it waits
+// for nothing. A pass that loads a depth or colour attachment an earlier pass wrote, with no barrier between them
+// (Targets::Transition makes none when the layout stays, and patches.cpp ends a pass for its compute work in the
+// middle of the scene), may then read it before those writes land. A tiler that overlaps passes does (the Mali-G68:
+// the water's pass loaded the scene's depth before the terrain's pass had stored it, so the water came out in
+// front, some frames and not others). Each pass now waits for the earlier attachment writes before its own
+// fragment work; the vertex and tiling work of the pass still overlaps the one before. Pipelines are made with
+// these same passes, so they stay compatible with the framebuffers'.
+VkSubpassDependency AttachmentWritesDependency() {
+  VkSubpassDependency dependency{};
+  dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+  dependency.dstSubpass = 0;
+  dependency.srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dependency.dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dependency.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  dependency.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  return dependency;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL LayerCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* info,
+                                                     const VkAllocationCallbacks* allocator, VkRenderPass* pass) {
+  if (info->dependencyCount != 0 || info->subpassCount == 0) return layer.create_render_pass(device, info, allocator, pass);
+  const VkSubpassDependency dependency = AttachmentWritesDependency();
+  VkRenderPassCreateInfo edited = *info;
+  edited.dependencyCount = 1;
+  edited.pDependencies = &dependency;
+  return layer.create_render_pass(device, &edited, allocator, pass);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL LayerCreateBuffer(VkDevice device, const VkBufferCreateInfo* info,
                                                  const VkAllocationCallbacks* allocator, VkBuffer* buffer) {
   if (!(info->usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
@@ -2140,6 +2173,8 @@ void InstallVulkanLayer() {
   vkDestroyShaderModule = LayerDestroyShaderModule;
   vkQueueSubmit = LayerQueueSubmit;
   vkWaitForFences = LayerWaitForFences;
+  layer.create_render_pass = vkCreateRenderPass;
+  vkCreateRenderPass = LayerCreateRenderPass;
 }
 
 void VulkanLayerDeviceCreated(bool buffer_device_address) {
