@@ -7,7 +7,7 @@ get_filename_component(RENUT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 # The code reNut itself writes: src/.
 set(RENUT_SRC "${RENUT_ROOT}/src")
 set(RENUT_ANDROID "${RENUT_SRC}/platform")
-# The SDK is the git submodule thirdparty/rexglue-sdk (tag v0.11.0) exactly as
+# The SDK is the git submodule thirdparty/rexglue-sdk (tag v0.12.0) exactly as
 # released: nothing under thirdparty/ is edited, patched or copied. Its modules are shared
 # libraries; what the app adds is its own drivers (src/platform) and the title's code.
 set(REXGLUE_ROOT "${RENUT_ROOT}/thirdparty/rexglue-sdk")
@@ -47,13 +47,13 @@ include("${REXGLUE_ROOT}/cmake/rexglue_physical_offset.cmake")
 rexglue_cpu_flags(REXGLUE_CPU_FLAGS)
 add_compile_options(${REXGLUE_CPU_FLAGS})
 set(REXGLUE_DERIVED_MAJOR 0)
-set(REXGLUE_DERIVED_MINOR 11)
+set(REXGLUE_DERIVED_MINOR 12)
 set(REXGLUE_DERIVED_PATCH 0)
 set(REXGLUE_DERIVED_TWEAK 0)
-set(REXGLUE_FULL_VERSION "0.11.0-renut-android")
+set(REXGLUE_FULL_VERSION "0.12.0-renut-android")
 set(REXGLUE_BUILD_IDENTITY "${REXGLUE_FULL_VERSION}")
-set(REXGLUE_NUMERIC_VERSION "0.11.0")
-set(REXGLUE_FLOOR_VERSION "0.11.0")
+set(REXGLUE_NUMERIC_VERSION "0.12.0")
+set(REXGLUE_FLOOR_VERSION "0.12.0")
 set(REXGLUE_VERSION_CHANNEL "renut-android")
 set(REX_PLATFORM "linux-arm64")
 string(TIMESTAMP REXGLUE_BUILD_TIMESTAMP "%Y%m%d_%H%M")

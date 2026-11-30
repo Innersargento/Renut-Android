@@ -13,10 +13,8 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
-#include <rex/kernel/guest_allocator.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/hook.h>
@@ -31,67 +29,6 @@
 #define X(name) extern "C" void __imp__##name(PPCContext& __restrict ctx, uint8_t* base);
 #include "kernel_overrides.h"
 #undef X
-
-namespace {
-
-void StoreBE32(uint8_t* p, uint32_t v) {
-  p[0] = uint8_t(v >> 24), p[1] = uint8_t(v >> 16), p[2] = uint8_t(v >> 8), p[3] = uint8_t(v);
-}
-
-}  // namespace
-
-// XamAlloc, XamAllocEx and XamFree on the title workspace. RexGlue 0.11.0 hands XAM a reference to the
-// workspace when the title is created, and the kernel later builds a new workspace at the size the XEX
-// declares (the old heap is destroyed): XAM's allocations then run on freed memory. These take the live
-// workspace from the title runtime instead; whatever does not touch the workspace is still the SDK's.
-namespace {
-constexpr uint32_t kXamAllocWorkspace = 0x10000000, kXamAllocSystem = 0x04000000, kXamAllocNoZero = 0x00100000,
-                   kXamAllocPhysical = 0x40000000;
-std::mutex g_workspace_blocks_mutex;
-std::unordered_set<uint32_t> g_workspace_blocks;
-
-bool UsesWorkspace(uint32_t flags) {
-  return !(flags & kXamAllocSystem) && (flags == 0 || (flags & kXamAllocWorkspace));
-}
-
-// Returns the HRESULT; the block address is written to the guest's out pointer.
-uint32_t AllocWorkspaceBlock(uint32_t flags, uint32_t size, uint32_t out_address, uint8_t* base) {
-  auto* title = renut::host::Title();
-  if (!out_address || !title) return 0x80070057;  // E_INVALIDARG
-  StoreBE32(renut::GuestPtr(base, out_address), 0);
-  auto address = title->GetGuestWorkspace().Allocate(size, !(flags & kXamAllocNoZero));
-  if (!address) return 0x8007000E;  // E_OUTOFMEMORY
-  {
-    std::lock_guard lock(g_workspace_blocks_mutex);
-    g_workspace_blocks.insert(*address);
-  }
-  StoreBE32(renut::GuestPtr(base, out_address), *address);
-  return 0;
-}
-}  // namespace
-
-// (flags, size, out pointer)
-extern "C" void renut_imp_XamAlloc(PPCContext& __restrict ctx, uint8_t* base) {
-  if (!UsesWorkspace(ctx.r3.u32)) return __imp__XamAlloc(ctx, base);
-  ctx.r3.u64 = AllocWorkspaceBlock(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, base);
-}
-
-// (attributes, flags, size, out pointer): the physical flavour is the SDK's.
-extern "C" void renut_imp_XamAllocEx(PPCContext& __restrict ctx, uint8_t* base) {
-  if ((ctx.r4.u32 & kXamAllocPhysical) || !UsesWorkspace(ctx.r4.u32)) return __imp__XamAllocEx(ctx, base);
-  ctx.r3.u64 = AllocWorkspaceBlock(ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, base);
-}
-
-extern "C" void renut_imp_XamFree(PPCContext& __restrict ctx, uint8_t* base) {
-  const uint32_t address = ctx.r3.u32;
-  bool ours = false;
-  {
-    std::lock_guard lock(g_workspace_blocks_mutex);
-    ours = g_workspace_blocks.erase(address) != 0;
-  }
-  if (!ours) return __imp__XamFree(ctx, base);
-  if (auto* title = renut::host::Title()) title->GetGuestWorkspace().Free(address);
-}
 
 // XAudioRegisterRenderDriverClient(callback, driver*) and XAudioUnregisterRenderDriverClient(driver). On the
 // console, unregistering does not return while the client's callback is running, and Banjo relies on it: its

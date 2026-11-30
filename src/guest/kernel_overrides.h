@@ -1,9 +1,5 @@
 // The kernel exports reNut replaces (see kernel_overrides.cpp). Each one is
 // defined there as renut_imp_<name>; the build renames the game's calls to it.
-// The SDK's XAM keeps a reference to the title workspace from before the kernel recreates it at the size the XEX declares.
-X(XamAlloc)
-X(XamAllocEx)
-X(XamFree)
 // The console does not return from unregistering an audio render client while its callback is running.
 X(XAudioRegisterRenderDriverClient)
 X(XAudioUnregisterRenderDriverClient)
