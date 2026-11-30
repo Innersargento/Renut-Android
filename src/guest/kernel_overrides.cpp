@@ -26,6 +26,7 @@
 #include "platform/audio_threads.h"
 #include "platform/log.h"
 #include "host_support.h"
+#include "semaphores.h"
 
 #define X(name) extern "C" void __imp__##name(PPCContext& __restrict ctx, uint8_t* base);
 #include "kernel_overrides.h"
@@ -157,8 +158,14 @@ REX_HOOK_RAW(sub_82664B70) {
 RENUT_PAUSE_POINT(KeDelayExecutionThread)
 RENUT_PAUSE_POINT(NtYieldExecution)
 RENUT_PAUSE_POINT(KeWaitForSingleObject)
-RENUT_PAUSE_POINT(NtWaitForSingleObjectEx)
 RENUT_PAUSE_POINT(KeWaitForMultipleObjects)
 RENUT_PAUSE_POINT(NtWaitForMultipleObjectsEx)
 RENUT_PAUSE_POINT(NtSignalAndWaitForSingleObjectEx)
 #undef RENUT_PAUSE_POINT
+
+// A pause point too, and the game's own semaphores are waited on in reNut's code (semaphores.h).
+extern "C" void renut_imp_NtWaitForSingleObjectEx(PPCContext& __restrict ctx, uint8_t* base) {
+  renut::WaitIfTitlePaused();
+  if (renut::semaphores::Wait(ctx, base)) return;
+  __imp__NtWaitForSingleObjectEx(ctx, base);
+}

@@ -15,6 +15,10 @@ X(NtWaitForSingleObjectEx)
 X(KeWaitForMultipleObjects)
 X(NtWaitForMultipleObjectsEx)
 X(NtSignalAndWaitForSingleObjectEx)
+// The game's semaphores (Havok's job queue) wake only as many threads as they let in: semaphores.cpp.
+X(NtCreateSemaphore)
+X(NtReleaseSemaphore)
+X(NtClose)
 // The game's text entry (the Xbox keyboard) goes to the app's text box: text_input_bridge.cpp.
 X(XamShowKeyboardUI)
 // Local multiplayer (xam_users.cpp): a second gamepad is a second signed-in guest user.
