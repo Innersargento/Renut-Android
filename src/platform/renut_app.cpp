@@ -25,6 +25,7 @@
 #include "renut_android_init.h"  // the generated image of the game: kPPCImageConfig
 #include "adpf.h"
 #include "audio_threads.h"
+#include "thread_placement.h"
 #include "android_drivers.h"
 #include "d3d/frontend/native_d3d.h"
 #include "d3d/hooks/layer.h"
@@ -220,6 +221,7 @@ void RunSession(Session& session) {
         renut::ReleasePause();
         renut::TextInputStop();
         renut::adpf::Stop();
+        renut::cores::Stop();
         renut::AchievementsStop();
         // The game's threads stop first (and its terminate notifications run, which may still wait on the GPU),
         // then the GPU backend, whose worker is a kernel thread of the title: it must be gone before the title
@@ -247,6 +249,7 @@ void RunSession(Session& session) {
       if (!launched) throw std::runtime_error("Falha ao iniciar o jogo: " + launched.error().GetDescription());
       note("Iniciando o ponto de entrada do Banjo; acompanhe rexglue-runtime.log.");
       renut::adpf::Start();
+      renut::cores::Start();
       while (!g_stop && app.RunFrame()) {
         if (renut::PlumeDeviceLost()) {
           note("A GPU foi perdida (VK_ERROR_DEVICE_LOST); encerrando a sessão. Detalhes em rexglue-runtime.log e plume-lost.txt.");

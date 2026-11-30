@@ -23,53 +23,18 @@
 #include "platform/android_drivers.h"
 #include "platform/log.h"
 #include "platform/settings.h"
+#include "platform/thread_placement.h"
 
 namespace renut::audio {
 namespace {
 
 constexpr int kAudioNice = -10;
 
-// The cores whose top frequency is within 70% of the fastest: the big and prime cores. Empty (no pinning) when
-// that is every core or fewer than two.
-struct FastCores {
-  cpu_set_t set;
-  int chosen = 0, cores = 0;
-};
-
-const FastCores& Fast() {
-  static const FastCores fast = [] {
-    FastCores result;
-    CPU_ZERO(&result.set);
-    unsigned top[64] = {};
-    unsigned fastest = 0;
-    for (int cpu = 0; cpu < 64; ++cpu) {
-      char path[96];
-      std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
-      FILE* file = std::fopen(path, "r");
-      if (!file) break;
-      if (std::fscanf(file, "%u", &top[cpu]) != 1) top[cpu] = 0;
-      std::fclose(file);
-      fastest = std::max(fastest, top[cpu]);
-      result.cores = cpu + 1;
-    }
-    if (!fastest) return result;
-    for (int cpu = 0; cpu < result.cores; ++cpu) {
-      if (uint64_t(top[cpu]) * 10 >= uint64_t(fastest) * 7) {
-        CPU_SET(cpu, &result.set);
-        ++result.chosen;
-      }
-    }
-    if (result.chosen < 2 || result.chosen == result.cores) result.chosen = 0;
-    return result;
-  }();
-  return fast;
-}
-
-// Raises a thread of this process and keeps it on the fast cores.
+// Raises a thread of this process and keeps it on the fast cores (platform/thread_placement.h).
 void Raise(const char* what, pid_t tid) {
   const bool raised = setpriority(PRIO_PROCESS, id_t(tid), kAudioNice) == 0;
   const int raise_error = raised ? 0 : errno;
-  const FastCores& fast = Fast();
+  const renut::cores::FastCores& fast = renut::cores::Fast();
   const bool pinned = fast.chosen && sched_setaffinity(tid, sizeof fast.set, &fast.set) == 0;
   if (raised) {
     REXLOG_CAT_INFO(rex::log::renut, "Renut: audio thread '{}' (tid {}) at nice {}{}", what, tid, kAudioNice,

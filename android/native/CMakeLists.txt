@@ -212,7 +212,7 @@ set(RENUT_RUNTIME_SOURCES
     vendor/smolv/smolv.cpp
     # Android only
     platform/runtime_jni.cpp platform/renut_app.cpp platform/android_drivers.cpp platform/audio_threads.cpp platform/achievements_bridge.cpp
-    platform/text_input_bridge.cpp platform/adpf.cpp platform/vulkan_entry.cpp
+    platform/text_input_bridge.cpp platform/adpf.cpp platform/thread_placement.cpp platform/vulkan_entry.cpp
     platform/xam_users.cpp
     platform/hardware_concurrency.cpp platform/settings.cpp platform/guest.cpp)
 list(TRANSFORM RENUT_RUNTIME_SOURCES PREPEND "${RENUT_SRC}/")
