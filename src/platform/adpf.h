@@ -25,4 +25,9 @@ void SetActive(bool active);
 // One frame of the guest has been presented. Called by the kernel at every swap.
 void OnFrame();
 
+// The GPU time of a presented frame, once its fence has signalled (plume/plume_renderer.cpp). It goes with
+// the next reports, where the system takes a GPU duration (API 35): a frame that waits on the GPU then
+// raises the GPU's clock, not only the CPU's.
+void OnGpuFrame(int64_t ns);
+
 }  // namespace renut::adpf

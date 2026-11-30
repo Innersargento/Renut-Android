@@ -37,6 +37,7 @@ namespace {
 struct Manager;
 struct Session;
 struct ThermalManager;
+struct WorkDuration;
 
 struct Api {
   Manager* (*get_manager)() = nullptr;
@@ -45,7 +46,15 @@ struct Api {
   int (*update_target)(Session*, int64_t) = nullptr;
   int (*report_actual)(Session*, int64_t) = nullptr;
   void (*close_session)(Session*) = nullptr;
-  int (*prefer_power)(Session*, bool) = nullptr;  // API 35
+  int (*set_threads)(Session*, const int32_t*, size_t) = nullptr;  // API 34
+  // API 35: a report with the CPU and GPU parts of the work.
+  WorkDuration* (*work_create)() = nullptr;
+  void (*work_release)(WorkDuration*) = nullptr;
+  void (*work_set_start)(WorkDuration*, int64_t) = nullptr;
+  void (*work_set_total)(WorkDuration*, int64_t) = nullptr;
+  void (*work_set_cpu)(WorkDuration*, int64_t) = nullptr;
+  void (*work_set_gpu)(WorkDuration*, int64_t) = nullptr;
+  int (*report_work)(Session*, WorkDuration*) = nullptr;
   ThermalManager* (*thermal_acquire)() = nullptr;
   float (*thermal_headroom)(ThermalManager*, int) = nullptr;
 };
@@ -64,6 +73,11 @@ int64_t g_target_ns = 33'333'333;
 int64_t g_report_interval_ns = 0;
 int64_t g_pending_max_ns = 0;
 std::chrono::steady_clock::time_point g_last_report;
+// The GPU side (OnGpuFrame): the longest frame since the last swap, taken by OnFrame and folded like the CPU
+// side. g_work is the one report object, made at Start; null while the GPU time is not used.
+std::atomic<int64_t> g_gpu_latest_ns{0};
+int64_t g_pending_gpu_max_ns = 0;
+WorkDuration* g_work = nullptr;
 
 std::mutex g_mutex;  // guards the session, the thread table and the counters below
 Session* g_session = nullptr;
@@ -77,6 +91,12 @@ std::chrono::steady_clock::time_point g_last_frame;
 
 // Frames and their work since the last log line.
 uint64_t g_frames = 0, g_work_sum = 0, g_work_max = 0, g_over = 0;
+uint64_t g_gpu_frames = 0, g_gpu_sum = 0, g_gpu_max = 0;
+uint64_t g_thread_changes = 0;  // thread sets moved into the session (setThreads) instead of a new session
+// Sessions the system refused in a row; at kMaxCreateFailures ADPF gives up until the next Start.
+constexpr int kMaxCreateFailures = 3;
+int g_create_failures = 0;
+std::atomic<bool> g_gave_up{false};
 
 std::atomic<bool> g_started{false}, g_active{true}, g_stop{false};
 std::thread g_thread;
@@ -146,6 +166,20 @@ bool IgnoredThread(int32_t tid) {
   return false;
 }
 
+// Follows these threads' on-CPU time from now on, in place of the ones before. Requires g_mutex.
+void TrackThreads(const std::vector<int32_t>& ids) {
+  CloseThreads();
+  for (const int32_t tid : ids) {
+    Tracked t;
+    t.tid = tid;
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/self/task/%d/schedstat", tid);
+    t.fd = open(path, O_RDONLY | O_CLOEXEC);
+    t.last_run = ReadRunNs(t.fd);
+    g_threads.push_back(t);
+  }
+}
+
 // Makes a session over the threads that were busiest in the last window, replacing the old one.
 void BuildSession(const std::vector<Candidate>& before, const std::vector<Candidate>& after, double seconds) {
   if (!g_manager || !g_api.create_session) return;
@@ -177,22 +211,31 @@ void BuildSession(const std::vector<Candidate>& before, const std::vector<Candid
     }
     if (same) return;
   }
+  // Another set: the session keeps going over the new threads where the system can move it (API 34), so the
+  // governor keeps what it learned of the game's frames. A new session starts that over, and the busiest
+  // threads trade places often enough (the last of six, every few seconds) that it never got far.
+  if (g_session && g_api.set_threads && g_api.set_threads(g_session, ids.data(), ids.size()) == 0) {
+    TrackThreads(ids);
+    ++g_thread_changes;
+    return;
+  }
   CloseSessionLocked();
   Session* session = g_api.create_session(g_manager, ids.data(), ids.size(), g_target_ns);
   if (!session) {
-    REXLOG_CAT_WARN(rex::log::renut, "Renut: ADPF could not create a hint session for {} threads", ids.size());
+    // A device that turns every session down would be asked again every round: after a few in a row,
+    // ADPF stops trying until the next start.
+    if (++g_create_failures >= kMaxCreateFailures) {
+      g_gave_up = true;
+      REXLOG_CAT_WARN(rex::log::renut, "Renut: ADPF: {} hint sessions in a row were refused; ADPF stays off",
+                      g_create_failures);
+    } else {
+      REXLOG_CAT_WARN(rex::log::renut, "Renut: ADPF could not create a hint session for {} threads", ids.size());
+    }
     return;
   }
+  g_create_failures = 0;
   g_session = session;
-  for (const int32_t tid : ids) {
-    Tracked t;
-    t.tid = tid;
-    char path[64];
-    std::snprintf(path, sizeof(path), "/proc/self/task/%d/schedstat", tid);
-    t.fd = open(path, O_RDONLY | O_CLOEXEC);
-    t.last_run = ReadRunNs(t.fd);
-    g_threads.push_back(t);
-  }
+  TrackThreads(ids);
   g_last_frame = std::chrono::steady_clock::time_point{};
   std::string list;
   for (const int32_t tid : ids) list += (list.empty() ? "" : ",") + std::to_string(tid);
@@ -213,6 +256,7 @@ void Maintain() {
       g_wake.wait_for(lock, std::chrono::seconds(kScanSeconds), [] { return g_stop.load(); });
     }
     if (g_stop.load()) break;
+    if (g_gave_up.load()) continue;  // the system refuses sessions: nothing to scan or log
     const auto now = std::chrono::steady_clock::now();
     const double seconds = std::chrono::duration<double>(now - scanned).count();
     std::vector<Candidate> after = ScanThreads();
@@ -228,32 +272,33 @@ void Maintain() {
 
     if (now - last_log >= std::chrono::seconds(10)) {
       last_log = now;
-      uint64_t frames, mean_us, max_us, over;
+      uint64_t frames, mean_us, max_us, over, gpu_frames, gpu_mean_us, gpu_max_us;
+      bool gpu_reported;
+      uint64_t thread_changes;
       {
         std::lock_guard<std::mutex> lock(g_mutex);
         frames = g_frames;
         mean_us = frames ? g_work_sum / frames / 1000 : 0;
         max_us = g_work_max / 1000;
         over = g_over;
+        gpu_frames = g_gpu_frames;
+        gpu_mean_us = gpu_frames ? g_gpu_sum / gpu_frames / 1000 : 0;
+        gpu_max_us = g_gpu_max / 1000;
         g_frames = g_work_sum = g_work_max = g_over = 0;
+        g_gpu_frames = g_gpu_sum = g_gpu_max = 0;
+        gpu_reported = g_work != nullptr;
+        thread_changes = g_thread_changes;
+        g_thread_changes = 0;
       }
       float headroom = -1.0f;
       if (g_thermal && g_api.thermal_headroom) headroom = g_api.thermal_headroom(g_thermal, 10);
-      // Near the thermal limit the system may refuse a boost: ask for the efficient side of the trade.
-      bool efficient = false;
-      {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        if (g_session && g_api.prefer_power && headroom >= 0.f) {
-          efficient = headroom >= 0.9f;
-          g_api.prefer_power(g_session, efficient);
-        }
-      }
       ++log_round;
       REXLOG_CAT_INFO(rex::log::renut, 
           "Renut: ADPF {} frames in 10 s, work mean {:.1f} ms max {:.1f} ms of {:.1f} ms, {} over the target; "
-          "thermal headroom {:.2f}{}",
-          frames, mean_us / 1000.0, max_us / 1000.0, double(g_target_ns) / 1e6, over, headroom,
-          efficient ? " (power-efficient)" : "");
+          "GPU mean {:.1f} ms max {:.1f} ms over {} frames{}; thermal headroom {:.2f}; {} thread changes kept "
+          "in the session",
+          frames, mean_us / 1000.0, max_us / 1000.0, double(g_target_ns) / 1e6, over, gpu_mean_us / 1000.0,
+          gpu_max_us / 1000.0, gpu_frames, gpu_reported ? "" : " (not reported)", headroom, thread_changes);
     }
   }
 }
@@ -293,8 +338,17 @@ void Start() {
   g_api.report_actual =
       reinterpret_cast<decltype(g_api.report_actual)>(sym("APerformanceHint_reportActualWorkDuration"));
   g_api.close_session = reinterpret_cast<decltype(g_api.close_session)>(sym("APerformanceHint_closeSession"));
-  g_api.prefer_power =
-      reinterpret_cast<decltype(g_api.prefer_power)>(sym("APerformanceHint_setPreferPowerEfficiency"));
+  g_api.set_threads = reinterpret_cast<decltype(g_api.set_threads)>(sym("APerformanceHint_setThreads"));
+  g_api.work_create = reinterpret_cast<decltype(g_api.work_create)>(sym("AWorkDuration_create"));
+  g_api.work_release = reinterpret_cast<decltype(g_api.work_release)>(sym("AWorkDuration_release"));
+  g_api.work_set_start =
+      reinterpret_cast<decltype(g_api.work_set_start)>(sym("AWorkDuration_setWorkPeriodStartTimestampNanos"));
+  g_api.work_set_total =
+      reinterpret_cast<decltype(g_api.work_set_total)>(sym("AWorkDuration_setActualTotalDurationNanos"));
+  g_api.work_set_cpu = reinterpret_cast<decltype(g_api.work_set_cpu)>(sym("AWorkDuration_setActualCpuDurationNanos"));
+  g_api.work_set_gpu = reinterpret_cast<decltype(g_api.work_set_gpu)>(sym("AWorkDuration_setActualGpuDurationNanos"));
+  g_api.report_work =
+      reinterpret_cast<decltype(g_api.report_work)>(sym("APerformanceHint_reportActualWorkDuration2"));
   g_api.thermal_acquire = reinterpret_cast<decltype(g_api.thermal_acquire)>(sym("AThermal_acquireManager"));
   g_api.thermal_headroom =
       reinterpret_cast<decltype(g_api.thermal_headroom)>(sym("AThermal_getThermalHeadroom"));
@@ -309,14 +363,31 @@ void Start() {
     g_started = false;
     return;
   }
-  if (g_api.thermal_acquire) g_thermal = g_api.thermal_acquire();
-  g_target_ns = int64_t(1e9 / std::max(1.0, target_fps));
+  // A negative update rate is the system saying it has no hint sessions (the Galaxy Tab A9+ on Android 15
+  // answers -1): every session would fail.
   const int64_t rate = g_api.preferred_rate ? g_api.preferred_rate(g_manager) : 0;
+  if (rate < 0) {
+    REXLOG_CAT_INFO(rex::log::renut, "Renut: ADPF: this device offers no hint sessions (preferred update rate {}); "
+                    "ADPF stays off", rate);
+    g_started = false;
+    return;
+  }
+  if (g_api.thermal_acquire) g_thermal = g_api.thermal_acquire();
+  const bool work_api = g_api.work_create && g_api.work_release && g_api.work_set_start && g_api.work_set_total &&
+                        g_api.work_set_cpu && g_api.work_set_gpu && g_api.report_work;
+  if (renut::GetSettings().adpf_gpu_time.Get() && work_api) g_work = g_api.work_create();
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: ADPF GPU time: {}",
+                  g_work                                         ? "reported with each frame"
+                  : !renut::GetSettings().adpf_gpu_time.Get() ? "off (renut_adpf_gpu_time = false)"
+                                                                 : "not reported (needs API 35)");
+  g_target_ns = int64_t(1e9 / std::max(1.0, target_fps));
   // Never slower than a few frames: the governor needs to see a load change quickly.
   g_report_interval_ns = rate > 0 ? std::min<int64_t>(rate, 100'000'000) : 0;
   REXLOG_CAT_INFO(rex::log::renut, "Renut: ADPF available: target {:.1f} ms ({:.0f} FPS), preferred update interval {:.1f} ms, thermal {}",
               double(g_target_ns) / 1e6, target_fps, double(rate) / 1e6, g_thermal ? "yes" : "no");
   g_stop = false;
+  g_gave_up = false;
+  g_create_failures = 0;
   renut_frame_hook = &OnFrame;
   g_thread = std::thread(Maintain);
 }
@@ -329,6 +400,8 @@ void Stop() {
   if (g_thread.joinable()) g_thread.join();
   std::lock_guard<std::mutex> lock(g_mutex);
   CloseSessionLocked();
+  if (g_work) g_api.work_release(g_work);
+  g_work = nullptr;
 }
 
 void SetActive(bool active) {
@@ -359,15 +432,49 @@ void OnFrame() {
   if (first || wall <= 0 || wall > 250'000'000) return;
   const int64_t actual = std::min<int64_t>(std::max<int64_t>(int64_t(longest), 500'000), wall);
   g_pending_max_ns = std::max(g_pending_max_ns, actual);
+  // The GPU time of the latest frame whose fence signalled (a frame or two behind this one).
+  const int64_t gpu = std::min<int64_t>(g_gpu_latest_ns.exchange(0, std::memory_order_relaxed), 250'000'000);
+  if (gpu > 0) {
+    g_pending_gpu_max_ns = std::max(g_pending_gpu_max_ns, gpu);
+    ++g_gpu_frames;
+    g_gpu_sum += uint64_t(gpu);
+    g_gpu_max = std::max<uint64_t>(g_gpu_max, uint64_t(gpu));
+  }
   if (g_report_interval_ns <= 0 || now - g_last_report >= std::chrono::nanoseconds(g_report_interval_ns)) {
-    g_api.report_actual(g_session, g_pending_max_ns);
+    bool reported = false;
+    if (g_work && g_pending_gpu_max_ns > 0) {
+      // The frame's work is as long as its longer part: the CPU and the GPU run one after the other's frame.
+      const int64_t total = std::max(g_pending_max_ns, g_pending_gpu_max_ns);
+      const int64_t now_ns =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+      g_api.work_set_start(g_work, std::max<int64_t>(now_ns - total, 1));
+      g_api.work_set_total(g_work, total);
+      g_api.work_set_cpu(g_work, g_pending_max_ns);
+      g_api.work_set_gpu(g_work, g_pending_gpu_max_ns);
+      reported = g_api.report_work(g_session, g_work) == 0;
+      if (!reported) {
+        // Refused (a vendor build without the GPU part): the CPU time alone from now on.
+        REXLOG_CAT_WARN(rex::log::renut, "Renut: ADPF refused a report with the GPU time; the CPU time only from now on");
+        g_api.work_release(g_work);
+        g_work = nullptr;
+      }
+    }
+    if (!reported) g_api.report_actual(g_session, g_pending_max_ns);
     g_pending_max_ns = 0;
+    g_pending_gpu_max_ns = 0;
     g_last_report = now;
   }
   ++g_frames;
   g_work_sum += uint64_t(actual);
   g_work_max = std::max<uint64_t>(g_work_max, uint64_t(actual));
   if (actual > g_target_ns) ++g_over;
+}
+
+void OnGpuFrame(int64_t ns) {
+  // Two frames may finish between swaps: the longer one is kept, as the CPU side keeps its longest.
+  int64_t seen = g_gpu_latest_ns.load(std::memory_order_relaxed);
+  while (ns > seen && !g_gpu_latest_ns.compare_exchange_weak(seen, ns, std::memory_order_relaxed)) {
+  }
 }
 
 }  // namespace renut::adpf

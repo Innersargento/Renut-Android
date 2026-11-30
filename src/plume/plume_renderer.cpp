@@ -1,4 +1,5 @@
 #include "plume_renderer.h"
+#include "platform/adpf.h"
 #include "platform/log.h"
 #include "platform/settings.h"
 
@@ -150,6 +151,18 @@ struct PlumeRenderer::State {
   std::string gpu;
   std::unique_ptr<VulkanInterface> api;
   std::unique_ptr<RenderDevice> device;
+  // The GPU time of each presented frame, for ADPF (platform/adpf.h): two timestamps per slot, one as the
+  // slot's submission starts (once the work queued before it is done, so a frame waiting behind the last
+  // one is not counted) and one after its present pass. Declared after `device`, so it goes before it.
+  struct GpuTimer {
+    VkDevice vk = VK_NULL_HANDLE;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    double ns_per_tick = 0.0;
+    uint64_t mask = 0;  // the timestamp's valid bits
+    ~GpuTimer() {
+      if (pool) vkDestroyQueryPool(vk, pool, nullptr);
+    }
+  } gpu_timer;
   std::unique_ptr<RenderCommandQueue> queue;
   std::unique_ptr<RenderSwapChain> swap;
   // One set per frame in flight. A slot's fence guards everything that frame
@@ -160,8 +173,64 @@ struct PlumeRenderer::State {
     std::unique_ptr<RenderCommandFence> fence;
     std::unique_ptr<RenderCommandSemaphore> acquire;
     bool pending = false;
+    // gpu_timer: the list that resets the slot's two queries and writes the first, and whether the
+    // submission now on the slot wrote both.
+    std::unique_ptr<RenderCommandList> timer_begin;
+    bool timed = false;
   };
   std::array<Slot, kPlumeFramesInFlight> slots;
+
+  // Makes gpu_timer and the slots' first lists, where the graphics queue has timestamps and ADPF may use them.
+  void StartGpuTimer() {
+    const auto& settings = renut::GetSettings();
+    if (!settings.adpf.Get() || !settings.adpf_gpu_time.Get()) return;
+    auto* vulkan = static_cast<VulkanDevice*>(device.get());
+    const VkPhysicalDeviceLimits& limits = vulkan->physicalDeviceProperties.limits;
+    uint32_t family_count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(vulkan->physicalDevice, &family_count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(family_count);
+    vkGetPhysicalDeviceQueueFamilyProperties(vulkan->physicalDevice, &family_count, families.data());
+    const uint32_t family = vulkan->queueFamilyIndices[0];  // Plume's DIRECT queue, the one frames go to
+    const uint32_t bits = family < family_count ? families[family].timestampValidBits : 0;
+    if (!bits || !(limits.timestampPeriod > 0.f)) {
+      REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume: no GPU timestamps on this queue; ADPF gets the CPU time only");
+      return;
+    }
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = 2 * kPlumeFramesInFlight;
+    VkQueryPool pool = VK_NULL_HANDLE;
+    if (vkCreateQueryPool(vulkan->vk, &info, nullptr, &pool) != VK_SUCCESS) return;
+    for (Slot& slot : slots) {
+      slot.timer_begin = queue->createCommandList();
+      if (!slot.timer_begin) {
+        for (Slot& other : slots) other.timer_begin.reset();
+        vkDestroyQueryPool(vulkan->vk, pool, nullptr);
+        return;
+      }
+    }
+    gpu_timer.vk = vulkan->vk;
+    gpu_timer.pool = pool;
+    gpu_timer.ns_per_tick = double(limits.timestampPeriod);
+    gpu_timer.mask = bits >= 64 ? ~uint64_t(0) : (uint64_t(1) << bits) - 1;
+    REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume times each frame on the GPU for ADPF ({} ns a tick, {} bits)",
+                    limits.timestampPeriod, bits);
+  }
+
+  // A slot's fence has signalled: its frame's GPU time goes to ADPF.
+  void ReadGpuTime(uint32_t index) {
+    Slot& slot = slots[index];
+    if (!slot.timed) return;
+    slot.timed = false;
+    uint64_t ticks[2] = {};
+    if (vkGetQueryPoolResults(gpu_timer.vk, gpu_timer.pool, 2 * index, 2, sizeof(ticks), ticks, sizeof(uint64_t),
+                              VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+      return;
+    }
+    const uint64_t elapsed = (ticks[1] - ticks[0]) & gpu_timer.mask;
+    renut::adpf::OnGpuFrame(int64_t(double(elapsed) * gpu_timer.ns_per_tick));
+  }
+
   std::vector<std::unique_ptr<RenderCommandSemaphore>> release;
   RenderFormat format = RenderFormat::UNKNOWN;
   // Background: the frame loop parks while `paused`. `swap_mutex` covers every use
@@ -877,6 +946,7 @@ bool PlumeRenderer::Start(PlumeWindow* window, std::string* error) {
       Require(slot.commands && slot.fence && slot.acquire,
               "Plume: falha ao alocar a apresentação.");
     }
+    s.StartGpuTimer();
     while (s.release.size() < s.swap->getTextureCount()) {
       s.release.push_back(s.device->createCommandSemaphore());
     }
@@ -963,6 +1033,7 @@ void PlumeRenderer::WaitForSlot(uint32_t slot) {
   if (!entry.pending) return;
   s.queue->waitForCommandFence(entry.fence.get());
   entry.pending = false;
+  s.ReadGpuTime(slot % kPlumeFramesInFlight);
 }
 
 void PlumeRenderer::WaitForAllSlots() {
@@ -1249,12 +1320,27 @@ void PlumeRenderer::SubmitAndPresent(RenderCommandList* frame, RenderTexture* so
     slot.commands->barriers(RenderBarrierStage::NONE,
                             RenderTextureBarrier(target, RenderTextureLayout::PRESENT));
   }
+  // ADPF's GPU time: the first timestamp waits for everything queued before this submission (the last frame
+  // still running), the second for the whole of it, present pass included.
+  const uint32_t timer_index = slot_index % kPlumeFramesInFlight;
+  const bool timed = s.gpu_timer.pool && frame;
+  if (timed) {
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * timer_index + 1);
+  }
   slot.commands->end();
-  const RenderCommandList* lists[] = {frame, slot.commands.get()};
+  if (timed) {
+    slot.timer_begin->begin();
+    VkCommandBuffer begin_cb = static_cast<VulkanCommandList*>(slot.timer_begin.get())->vk;
+    vkCmdResetQueryPool(begin_cb, s.gpu_timer.pool, 2 * timer_index, 2);
+    vkCmdWriteTimestamp(begin_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.gpu_timer.pool, 2 * timer_index);
+    slot.timer_begin->end();
+  }
+  const RenderCommandList* lists[] = {slot.timer_begin.get(), frame, slot.commands.get()};
+  const uint32_t first = timed ? 0 : frame ? 1 : 2;
   auto* wait = slot.acquire.get();
   auto* signal = s.release[index].get();
-  s.queue->executeCommandLists(frame ? lists : lists + 1, frame ? 2 : 1, &wait, 1, &signal, 1,
-                               slot.fence.get());
+  s.queue->executeCommandLists(lists + first, 3 - first, &wait, 1, &signal, 1, slot.fence.get());
+  slot.timed = timed;
   s.swap->present(index, &signal, 1);
   // No wait: the caller records the next frame while this one runs.
   slot.pending = true;

@@ -161,6 +161,10 @@ class Settings final : public rex::SettingOwner {
   REX_SETTING(bool, adpf, true,
               "Report each frame's work to Android's performance hint session (ADPF) so the system "
                "holds the CPU at the lowest clocks that keep the game's pace");
+  REX_SETTING(bool, adpf_gpu_time, true,
+              "Also report each frame's GPU time to the ADPF session (Android 15 and later), timed with two "
+               "GPU timestamps around the frame's submission, so the system raises the GPU's clock too when "
+               "the frame waits on the GPU. Read at start.");
   REX_SETTING(bool, log_to_file, false,
               "Write the runtime's log to a file of Documents/renut at each start");
   REX_SETTING(bool, logcat_capture, false,
