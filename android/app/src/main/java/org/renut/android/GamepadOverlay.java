@@ -113,7 +113,7 @@ final class GamepadOverlay extends View {
 
     private void applyLayout(int w, int h) {
         if (w <= 0 || h <= 0) return;
-        float u = Math.min(w, h) / 10f; // layout unit
+        float u = HudLayout.unit(w, h);
         for (Control c : controls) {
             HudLayout.Shape shape = HudLayout.shape(profile, c.id, w, h);
             c.hidden = !HudLayout.visible(profile, c.id);
@@ -256,7 +256,7 @@ final class GamepadOverlay extends View {
     }
 
     private Control controlAt(float x, float y, Control exclude) {
-        float slop = Math.min(getWidth(), getHeight()) / 40f;
+        float slop = HudLayout.unit(getWidth(), getHeight()) / 4f;
         Control best = null;
         for (Control c : controls) {
             if (c == exclude || c.hidden || !c.hit(x, y, slop)) continue;
@@ -277,7 +277,7 @@ final class GamepadOverlay extends View {
     }
 
     private void move(Touch t, float x, float y) {
-        float travel = Math.min(getWidth(), getHeight()) / 30f;
+        float travel = HudLayout.unit(getWidth(), getHeight()) / 3f;
         if (Math.abs(x - t.startX) > travel || Math.abs(y - t.startY) > travel) t.moved = true;
         Control c = t.control;
         if (c == null) return;

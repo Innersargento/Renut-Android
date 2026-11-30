@@ -1839,7 +1839,7 @@ private fun editorColor(id: String): Color = when (id) {
 /** The element under a touch, the one drawn last (on top) first. */
 private fun pickElement(model: LayoutEditorModel, at: androidx.compose.ui.geometry.Offset, size: IntSize): String? {
     if (size.width <= 0) return null
-    val slop = minOf(size.width, size.height) / 40f
+    val slop = HudLayout.unit(size.width, size.height) / 4f
     for (id in HudLayout.IDS.reversed()) {
         if (HudLayout.shape(model.profile, id, size.width, size.height).contains(at.x, at.y, slop)) return id
     }
@@ -1974,7 +1974,7 @@ private fun moveElement(model: LayoutEditorModel, id: String, by: androidx.compo
             val w = this.size.width.toInt()
             val h = this.size.height.toInt()
             val canvas = drawContext.canvas.nativeCanvas
-            val unit = minOf(w, h) / 10f
+            val unit = HudLayout.unit(w, h)
             drawRect(Color(0xFF150D07))
             for (id in HudLayout.IDS) {
                 val shape = HudLayout.shape(model.profile, id, w, h)

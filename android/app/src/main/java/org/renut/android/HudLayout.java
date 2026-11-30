@@ -154,12 +154,25 @@ public final class HudLayout {
     }
 
     /**
+     * Largest layout unit, in dp. A phone's short side is 360-420 dp, so a tenth of it is under this
+     * and phones keep their layout; on a tablet (600 dp and up) a tenth of the short side would make
+     * the controls twice the size under the thumb, so the unit stops here and they keep phone size.
+     */
+    private static final float MAX_UNIT_DP = 46f;
+
+    /** The layout unit every control is sized by: a tenth of the short side, capped on large screens. */
+    static float unit(int w, int h) {
+        float density = android.content.res.Resources.getSystem().getDisplayMetrics().density;
+        return Math.min(Math.min(w, h) / 10f, MAX_UNIT_DP * density);
+    }
+
+    /**
      * The pad's own layout: triggers and bumpers on top, the left stick high and the D-pad low on
      * the left, face buttons high and the right stick low on the right, Back and Start centred.
      * The readouts sit at the bottom centre, one over the other, as the FPS counter always has.
      */
     static Shape defaultShape(String id, int w, int h) {
-        float u = Math.min(w, h) / 10f;
+        float u = unit(w, h);
         float side = Math.max(u * 0.4f, w * 0.02f);
         float fx = w - side - u * 2.1f, fy = h * 0.47f, gap = u * 1.05f, br = u * 0.62f;
         switch (id) {
