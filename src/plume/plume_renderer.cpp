@@ -289,6 +289,8 @@ struct VulkanLayerState {
   std::atomic<bool> qualcomm{false};
   // ARM's own driver (VK_DRIVER_ID_ARM_PROPRIETARY, the Mali-G52).
   std::atomic<bool> arm{false};
+  // Mesa's Turnip (VK_DRIVER_ID_MESA_TURNIP).
+  std::atomic<bool> turnip{false};
   // The device has no clip distances (shaderClipDistance): the modules lose their output (StripClipDistance).
   std::atomic<bool> no_clip_distance{false};
   std::atomic<uint64_t> unclipped{0};
@@ -724,6 +726,13 @@ bool PlumeScaledVertexFormats() { return layer.scaled_vertex.load(std::memory_or
 
 bool PlumeQualcommDriver() { return layer.qualcomm.load(std::memory_order_relaxed); }
 bool PlumeArmDriver() { return layer.arm.load(std::memory_order_relaxed); }
+bool PlumeTurnipDriver() { return layer.turnip.load(std::memory_order_relaxed); }
+namespace {
+void AttachmentWritesBarrier(VkCommandBuffer command_buffer);  // with the render pass layer below
+}  // namespace
+void PlumeAttachmentWritesBarrier(void* command_buffer) {
+  AttachmentWritesBarrier(static_cast<VkCommandBuffer>(command_buffer));
+}
 std::string PlumeDriverText() {
   std::lock_guard lock(layer.driver_text_mutex);
   return layer.driver_text;
@@ -1827,6 +1836,7 @@ VKAPI_ATTR VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice physical, cons
     }
     layer.qualcomm.store(driver.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY, std::memory_order_relaxed);
     layer.arm.store(driver.driverID == VK_DRIVER_ID_ARM_PROPRIETARY, std::memory_order_relaxed);
+    layer.turnip.store(driver.driverID == VK_DRIVER_ID_MESA_TURNIP, std::memory_order_relaxed);
     REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume Vulkan driver {} ({}, {}): scaled vertex formats {}; 64-bit integers in shaders {}",
                 uint32_t(driver.driverID), driver_name, driver_info,
                 scaled ? "taken by the device" : "missing, the vertex modules get integer inputs",
@@ -1992,14 +2002,33 @@ VkSubpassDependency AttachmentWritesDependency() {
   return dependency;
 }
 
+// The same writes ordered within the pass, by region: a self-dependency, which lets a pipeline barrier be
+// recorded between two draws of the pass without ending it (AttachmentWritesBarrier).
+VkSubpassDependency AttachmentWritesSelfDependency() {
+  VkSubpassDependency dependency = AttachmentWritesDependency();
+  dependency.srcSubpass = 0;
+  dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+  return dependency;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL LayerCreateRenderPass(VkDevice device, const VkRenderPassCreateInfo* info,
                                                      const VkAllocationCallbacks* allocator, VkRenderPass* pass) {
   if (info->dependencyCount != 0 || info->subpassCount == 0) return layer.create_render_pass(device, info, allocator, pass);
-  const VkSubpassDependency dependency = AttachmentWritesDependency();
+  // The self-dependency only where the barrier is recorded (Recorder::EmitDraw, Turnip).
+  const VkSubpassDependency dependencies[2] = {AttachmentWritesDependency(), AttachmentWritesSelfDependency()};
   VkRenderPassCreateInfo edited = *info;
-  edited.dependencyCount = 1;
-  edited.pDependencies = &dependency;
+  edited.dependencyCount = layer.turnip.load(std::memory_order_relaxed) && info->subpassCount == 1 ? 2 : 1;
+  edited.pDependencies = dependencies;
   return layer.create_render_pass(device, &edited, allocator, pass);
+}
+
+void AttachmentWritesBarrier(VkCommandBuffer command_buffer) {
+  const VkSubpassDependency dependency = AttachmentWritesSelfDependency();
+  VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  barrier.srcAccessMask = dependency.srcAccessMask;
+  barrier.dstAccessMask = dependency.dstAccessMask;
+  vkCmdPipelineBarrier(command_buffer, dependency.srcStageMask, dependency.dstStageMask, dependency.dependencyFlags, 1,
+                       &barrier, 0, nullptr, 0, nullptr);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL LayerCreateBuffer(VkDevice device, const VkBufferCreateInfo* info,

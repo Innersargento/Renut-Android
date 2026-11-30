@@ -48,6 +48,12 @@ bool PlumeQualcommDriver();
 // Whether the device runs ARM's own Mali driver (VK_DRIVER_ID_ARM_PROPRIETARY). Known once the renderer has
 // started.
 bool PlumeArmDriver();
+// Whether the device runs Mesa's Turnip (VK_DRIVER_ID_MESA_TURNIP). Known once the renderer has started.
+bool PlumeTurnipDriver();
+// Inside a render pass: orders the depth and colour attachment writes of the draws recorded so far before the
+// fragment tests and colour output of the ones that follow, without ending the pass. Turnip only: there every
+// single-subpass pass Plume makes gets the by-region self-dependency this needs.
+void PlumeAttachmentWritesBarrier(void* command_buffer);
 // The GPU, driver and Vulkan version, one per line, for the HUD (empty before the device exists).
 std::string PlumeDriverText();
 // Whether the device's limits leave out the bindless texture heaps (the Mali-G52: four bound sets, 256 textures

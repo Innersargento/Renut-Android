@@ -1895,6 +1895,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   pk.pass_colors = backend.targets.color_count_of_pass_;
   pk.pass_depth = backend.targets.depth_of_pass_;
   pk.pipeline = standin ? standin : pipeline.get();
+  pk.discards_depth = alpha_test && depth && depth_control.z_write_enable;
   pk.vs_hash = vs->entry->hash ^ (uint64_t(rel_constants_mode_ >= 10 ? rel_variant : 0) << 60);
   pk.ps_hash = ps ? ps->entry->hash : 0;
   if (backend.swap.trail_) {

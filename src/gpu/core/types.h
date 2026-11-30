@@ -218,6 +218,9 @@ namespace renut::gpu {
     RenderRect scissor;
     uint32_t first_slot = 0, slot_count = 0;
     Kind kind = Kind::kNone;
+    // The draw discards fragments and writes depth; on Turnip its attachment writes are ordered before the draws
+    // that follow it in the pass (Recorder::EmitDraw).
+    bool discards_depth = false;
     RenderBuffer* index_buffer = nullptr;
     RenderFormat index_format = RenderFormat::R16_UINT;
     uint32_t count = 0, first = 0;

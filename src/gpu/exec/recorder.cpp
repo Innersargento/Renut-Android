@@ -200,6 +200,10 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
     }
     case DrawPacket::Kind::kPlain: L()->drawInstanced(pk.count, 1, pk.first, 0); break;
   }
+  // Turnip on the Adreno 619 hangs the GPU (kgsl "GPU hang detected", VK_ERROR_DEVICE_LOST) a few seconds into the
+  // heavier scenes when a draw that discards fragments and writes depth overlaps the draws after it in the same
+  // render pass. Its attachment writes are ordered before theirs, without ending the pass.
+  if (pk.discards_depth && PlumeTurnipDriver()) PlumeAttachmentWritesBarrier(static_cast<VulkanCommandList*>(L())->vk);
   ++drawn_;
   if (backend.swap.trail_ && pk.trail) {
     const DrawPacket::Trail& trail = *pk.trail;
