@@ -102,10 +102,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -797,6 +800,7 @@ private val SKIN_LABELS = listOf(
                     1 -> stringResource(R.string.settings_game_xex)
                     else -> stringResource(R.string.settings_game_none)
                 }, color = Muted, fontSize = 13.sp)
+                GameLanguageSelector(activity, enabled = !busy)
                 ActionButton(stringResource(R.string.settings_import_game), !busy, outlined = true) { activity.uiOpenGameImport() }
                 Text(stringResource(R.string.settings_import_note), color = Muted, fontSize = 12.sp)
             }
@@ -1093,6 +1097,31 @@ private val SKIN_LABELS = listOf(
     }
 }
 
+@Composable private fun GameLanguageSelector(activity: ComponentActivity, enabled: Boolean = true) {
+    val context = LocalContext.current
+    val languages = remember { RuntimeOptions.GameLanguage.values().associateBy { it.label } }
+    var selected by remember(activity) { mutableStateOf(RuntimeOptions.gameLanguage(activity)) }
+    // The launcher and HUD can each change the saved value from their own process.
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) selected = RuntimeOptions.gameLanguage(activity)
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+    val label = stringResource(R.string.game_language_label)
+    SingleChoiceSelector(label, selected.label, languages.keys.toList(), enabled) { choice ->
+        val language = languages.getValue(choice)
+        try {
+            RuntimeOptions.setGameLanguage(activity, language)
+            selected = language
+        } catch (e: IOException) {
+            Toast.makeText(context, context.getString(R.string.toml_save_failed, e.message), Toast.LENGTH_SHORT).show()
+        }
+    }
+    Text(stringResource(R.string.game_language_hint), color = Muted, fontSize = 12.sp)
+}
+
 @Composable private fun ActionButton(label: String, enabled: Boolean, outlined: Boolean = false, onClick: () -> Unit) {
     if (outlined) OutlinedButton(onClick, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(12.dp)) { Text(label) }
     else Button(onClick, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(12.dp)) { Text(label) }
@@ -1279,8 +1308,7 @@ private val SidebarWidth = 360.dp
     }
 }
 
-/** The sidebar's graphics page: every option is a cvar the renderer follows at its next frame, and is saved. */
-/** The HUD page: each readout over the game, and the on-screen controller, has a switch of its own; the layout editor places each. */
+/** The HUD page lets the player choose the game language and toggle each overlay readout. */
 @Composable private fun ColumnScope.SidebarHud(activity: RuntimeActivity, menu: GameMenu) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { menu.page = GameMenu.Page.Main }) {
@@ -1301,6 +1329,7 @@ private val SidebarWidth = 360.dp
         }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        GameLanguageSelector(activity)
         flag("fps", Icons.Default.Visibility, R.string.settings_fps)
         flag("frametime", Icons.Default.Speed, R.string.hud_frametime)
         flag("driver", Icons.Default.Memory, R.string.hud_driver)

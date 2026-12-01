@@ -12,6 +12,40 @@ import java.util.Set;
 
 /** Edits only the runtime cvars exposed by the Android settings screen. */
 final class RuntimeOptions {
+    private static final String GAME_LANGUAGE = "renut_game_language";
+
+    /** XLanguage IDs from the PC launcher, with names shown in their own language. */
+    enum GameLanguage {
+        ENGLISH(1, "English"), JAPANESE(2, "日本語"), GERMAN(3, "Deutsch"), FRENCH(4, "Français"),
+        SPANISH(5, "Español"), ITALIAN(6, "Italiano"), KOREAN(7, "한국어"),
+        TRADITIONAL_CHINESE(8, "繁體中文"), PORTUGUESE(9, "Português"),
+        SIMPLIFIED_CHINESE(17, "简体中文"), POLISH(11, "Polski"), RUSSIAN(12, "Русский");
+
+        final String label;
+        final String id;
+
+        GameLanguage(int id, String label) {
+            this.id = Integer.toString(id);
+            this.label = label;
+        }
+
+        static GameLanguage fromId(String id) {
+            // RexGlue reserves ID 10 for backward compatibility.
+            if ("10".equals(id)) return SIMPLIFIED_CHINESE;
+            for (GameLanguage language : values()) if (language.id.equals(id)) return language;
+            return null;
+        }
+    }
+
+    static GameLanguage gameLanguage(Context context) {
+        GameLanguage language = GameLanguage.fromId(get(context, GAME_LANGUAGE, ""));
+        return language == null ? GameLanguage.ENGLISH : language;
+    }
+
+    static void setGameLanguage(Context context, GameLanguage language) throws IOException {
+        set(context, GAME_LANGUAGE, language.id);
+    }
+
     /** The cheats of cheats.cpp: a master switch, one flag per cheat and Banjo's outfit. */
     static final String CHEATS = "renut_cheats";
     static final String[] CHEAT_FLAGS = {
@@ -161,6 +195,7 @@ final class RuntimeOptions {
             for (String line : Files.readAllLines(config(context).toPath(), StandardCharsets.UTF_8)) {
                 String trimmed = line.trim();
                 if (trimmed.startsWith("#")) continue;
+                if (key.equals(GAME_LANGUAGE) && trimmed.startsWith("[")) break;
                 int equal = trimmed.indexOf('=');
                 if (equal < 0 || !trimmed.substring(0, equal).trim().equals(key)) continue;
                 String value = trimmed.substring(equal + 1).trim();
@@ -184,7 +219,8 @@ final class RuntimeOptions {
                 fps = parsed == FPS_UNLIMITED || parsed >= FPS_MIN && parsed <= FPS_MAX;
             } catch (NumberFormatException ignored) { }
         }
-        if (!(fps || BOOLEANS.contains(key) && (value.equals("true") || value.equals("false"))
+        if (!(fps || key.equals(GAME_LANGUAGE) && GameLanguage.fromId(value) != null
+            || BOOLEANS.contains(key) && (value.equals("true") || value.equals("false"))
             || key.equals("log_level") && LEVELS.contains(value)
             || key.equals(ANISO) && java.util.Arrays.stream(ANISO_VALUES).anyMatch(v -> Integer.toString(v).equals(value))
             || (key.equals(TEXTURE_QUALITY) || key.equals(SHADOW_QUALITY) || key.equals(INTERNAL_RESOLUTION)
@@ -202,15 +238,17 @@ final class RuntimeOptions {
             ? new ArrayList<>(Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) : new ArrayList<>();
         String assignment = key + " = " + (text ? "\"" + value + "\"" : value);
         boolean found = false;
-        for (int i = 0; i < lines.size(); i++) {
+        int i = 0;
+        for (; i < lines.size(); i++) {
             String trimmed = lines.get(i).trim();
             if (trimmed.startsWith("#")) continue;
+            if (key.equals(GAME_LANGUAGE) && trimmed.startsWith("[")) break;
             int equal = trimmed.indexOf('=');
             if (equal < 0 || !trimmed.substring(0, equal).trim().equals(key)) continue;
             if (!found) { lines.set(i, assignment); found = true; }
             else { lines.remove(i--); }
         }
-        if (!found) lines.add(assignment);
+        if (!found) lines.add(i, assignment);
         File temporary = new File(file.getParentFile(), file.getName() + ".tmp");
         Files.write(temporary.toPath(), lines, StandardCharsets.UTF_8);
         try { Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }

@@ -74,6 +74,8 @@ class RenutApp final : public rex::app::TitleApp {
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     REX_TRY_VOID(settings.Register(GetSettings()));
     AddLegacyNames(settings);
+    // The Android selector saves a flat key in renut.toml. The guest reads the SDK's XLanguage ID at boot.
+    settings.AddAlias("renut_game_language", "kernel.user_language");
     static const rex::log::LogCategory* const categories[] = {&rex::log::renut};
     REX_TRY_VOID(rex::GetLogger().AddCategories(categories));
     // Where everything lives, and which drivers run the systems (the app's own, android_drivers.h).

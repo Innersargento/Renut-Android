@@ -92,6 +92,8 @@
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Game, video, controls and diagnostics.</string>
     <string name="settings_game">Game</string>
+    <string name="game_language_label">Game language</string>
+    <string name="game_language_hint">Applies the next time you start the game. The game uses English when text for the selected language is unavailable.</string>
     <string name="settings_game_full">Banjo-Kazooie: Nuts &amp; Bolts · full game</string>
     <string name="settings_game_xex">Banjo-Kazooie: Nuts &amp; Bolts · only the XEX imported</string>
     <string name="settings_game_none">No game imported</string>
