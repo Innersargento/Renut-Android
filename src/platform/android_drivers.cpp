@@ -191,7 +191,10 @@ class AAudioOutput final : public rex::apu::IAudioDriver {
       return rex::Err<rex::u32>(rex::ErrorCategory::kPlatform, "AAudio_createStreamBuilder failed");
     }
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    // The normal path, not the low-latency one: its bursts are several times larger (tens of ms
+    // against a few ms), so the device's thread and the SDK's audio worker it wakes run far fewer times a
+    // second. The title keeps 85 ms of mixed frames queued anyway.
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
     AAudioStreamBuilder_setChannelCount(builder, kChannels);
@@ -209,11 +212,11 @@ class AAudioOutput final : public rex::apu::IAudioDriver {
     }
     burst_ = std::max<int32_t>(AAudioStream_getFramesPerBurst(stream_), 1);
     capacity_ = AAudioStream_getBufferCapacityInFrames(stream_);
-    // 16 ms of bursts (8 at a burst of 96): small next to the 85 ms of mixed frames the title keeps queued, and
-    // room for the callback, which mixes under the SDK's locks and wakes its audio worker, to run late now and
-    // then without the device reading nothing (a click). Four bursts (8 ms) clicked on the S26 with the stream in
-    // MMAP. Grown by a burst on each underrun.
-    const int32_t wanted = std::max<int32_t>(4, (int32_t(rex::apu::kAudioSampleRate) * 16 / 1000 + burst_ - 1) / burst_);
+    // 16 ms of bursts, at least one: room for the callback, which mixes under the SDK's locks and wakes its audio
+    // worker, to run late now and then without the device reading nothing (a click). Where the system still gives
+    // small bursts that is 8 of 96 (four bursts, 8 ms, clicked on the S26 with the stream in MMAP); a normal
+    // path burst of tens of ms is one. Grown by a burst on each underrun.
+    const int32_t wanted = std::max<int32_t>(1, (int32_t(rex::apu::kAudioSampleRate) * 16 / 1000 + burst_ - 1) / burst_);
     buffer_frames_ = std::min<int32_t>(capacity_, burst_ * wanted);
     if (const int32_t granted = AAudioStream_setBufferSizeInFrames(stream_, buffer_frames_); granted > 0) {
       buffer_frames_ = granted;
