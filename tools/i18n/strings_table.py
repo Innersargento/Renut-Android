@@ -153,6 +153,11 @@ add("settings_title", "Configurações", "Settings", "设置", "Ajustes")
 add("settings_subtitle", "Jogo, vídeo, controles e diagnóstico.", "Game, video, controls and diagnostics.",
     "游戏、视频、控制和诊断。", "Juego, vídeo, controles y diagnóstico.")
 add("settings_game", "Jogo", "Game", "游戏", "Juego")
+add("game_language_label", "Idioma do jogo", "Game language", "游戏语言", "Idioma del juego")
+add("game_language_hint", "Aplica-se ao iniciar o jogo de novo. Se os textos do idioma estiverem indisponíveis, o jogo usa inglês.",
+    "Applies the next time you start the game. The game uses English when text for the selected language is unavailable.",
+    "下次启动游戏时生效。如果所选语言的文本不可用，游戏将使用英语。",
+    "Se aplica la próxima vez que inicies el juego. Si faltan los textos del idioma elegido, el juego usa inglés.")
 add("settings_game_full", "Banjo-Kazooie: Nuts & Bolts · jogo completo", "Banjo-Kazooie: Nuts & Bolts · full game",
     "Banjo-Kazooie: Nuts & Bolts · 完整游戏", "Banjo-Kazooie: Nuts & Bolts · juego completo")
 add("settings_game_xex", "Banjo-Kazooie: Nuts & Bolts · só o XEX importado", "Banjo-Kazooie: Nuts & Bolts · only the XEX imported",
