@@ -1099,12 +1099,16 @@ private val SKIN_LABELS = listOf(
 
 @Composable private fun GameLanguageSelector(activity: ComponentActivity, enabled: Boolean = true) {
     val context = LocalContext.current
-    val languages = remember { RuntimeOptions.GameLanguage.values().associateBy { it.label } }
+    var available by remember(activity) { mutableStateOf(RuntimeOptions.availableGameLanguages(activity)) }
+    val languages = remember(available) { available.associateBy { it.label } }
     var selected by remember(activity) { mutableStateOf(RuntimeOptions.gameLanguage(activity)) }
-    // The launcher and HUD can each change the saved value from their own process.
+    // Refresh on resume in case a different ROM was imported.
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) selected = RuntimeOptions.gameLanguage(activity)
+            if (event == Lifecycle.Event.ON_RESUME) {
+                available = RuntimeOptions.availableGameLanguages(activity)
+                selected = RuntimeOptions.gameLanguage(activity)
+            }
         }
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
@@ -1308,7 +1312,7 @@ private val SidebarWidth = 360.dp
     }
 }
 
-/** The HUD page lets the player choose the game language and toggle each overlay readout. */
+/** The HUD page lets the player toggle each overlay readout. */
 @Composable private fun ColumnScope.SidebarHud(activity: RuntimeActivity, menu: GameMenu) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { menu.page = GameMenu.Page.Main }) {
@@ -1329,7 +1333,6 @@ private val SidebarWidth = 360.dp
         }
     }
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        GameLanguageSelector(activity)
         flag("fps", Icons.Default.Visibility, R.string.settings_fps)
         flag("frametime", Icons.Default.Speed, R.string.hud_frametime)
         flag("driver", Icons.Default.Memory, R.string.hud_driver)

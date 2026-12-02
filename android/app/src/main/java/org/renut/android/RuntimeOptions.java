@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -14,19 +16,31 @@ import java.util.Set;
 final class RuntimeOptions {
     private static final String GAME_LANGUAGE = "renut_game_language";
 
-    /** XLanguage IDs from the PC launcher, with names shown in their own language. */
+    /** XLanguage IDs supported by the game ROM, with names shown in their own language. */
     enum GameLanguage {
-        ENGLISH(1, "English"), JAPANESE(2, "日本語"), GERMAN(3, "Deutsch"), FRENCH(4, "Français"),
-        SPANISH(5, "Español"), ITALIAN(6, "Italiano"), KOREAN(7, "한국어"),
-        TRADITIONAL_CHINESE(8, "繁體中文"), PORTUGUESE(9, "Português"),
-        SIMPLIFIED_CHINESE(17, "简体中文"), POLISH(11, "Polski"), RUSSIAN(12, "Русский");
+        ENGLISH(1, "English", null),
+        JAPANESE(2, "日本語", "japanese"),
+        GERMAN(3, "Deutsch", "german"),
+        FRENCH(4, "Français", "french"),
+        SPANISH(5, "Español", "spanish"),
+        ITALIAN(6, "Italiano", "italian"),
+        KOREAN(7, "한국어", "korean"),
+        TRADITIONAL_CHINESE(8, "繁體中文", "tradchinese"),
+        POLISH(11, "Polski", "polish"),
+        RUSSIAN(12, "Русский", "russian"),
+        SWEDISH(13, "Svenska", "swedish"),
+        NORWEGIAN(15, "Norsk", "norwegian"),
+        DUTCH(16, "Nederlands", "dutch"),
+        SIMPLIFIED_CHINESE(17, "简体中文", "simpchinese");
 
         final String label;
         final String id;
+        final String loctextDir;
 
-        GameLanguage(int id, String label) {
+        GameLanguage(int id, String label, String loctextDir) {
             this.id = Integer.toString(id);
             this.label = label;
+            this.loctextDir = loctextDir;
         }
 
         static GameLanguage fromId(String id) {
@@ -37,9 +51,49 @@ final class RuntimeOptions {
         }
     }
 
+    /** Languages present in the imported ROM's loctext folder, or the full ROM set when not yet imported. */
+    static List<GameLanguage> availableGameLanguages(Context context) {
+        File loctext = activeLoctextDir(context);
+        if (loctext == null) return Arrays.asList(GameLanguage.values());
+        File[] children = loctext.listFiles();
+        if (children == null) return Arrays.asList(GameLanguage.values());
+        List<GameLanguage> available = new ArrayList<>();
+        for (GameLanguage language : GameLanguage.values()) {
+            if (language.loctextDir == null) {
+                available.add(language);
+                continue;
+            }
+            for (File child : children) {
+                if (child.isDirectory() && child.getName().equalsIgnoreCase(language.loctextDir)) {
+                    String[] files = child.list();
+                    if (files != null && files.length > 0) available.add(language);
+                    break;
+                }
+            }
+        }
+        return available.isEmpty() ? Collections.singletonList(GameLanguage.ENGLISH) : available;
+    }
+
+    private static File activeLoctextDir(Context context) {
+        File active = new File(context.getFilesDir(), "active-game.txt");
+        if (!active.isFile()) return null;
+        try {
+            String name = new String(Files.readAllBytes(active.toPath()), StandardCharsets.UTF_8).trim();
+            if (name.isEmpty()) return null;
+            File gameDir = new File(context.getFilesDir(), name);
+            File[] entries = gameDir.listFiles();
+            if (entries == null) return null;
+            for (File entry : entries) {
+                if (entry.isDirectory() && entry.getName().equalsIgnoreCase("loctext")) return entry;
+            }
+        } catch (IOException ignored) {}
+        return null;
+    }
+
     static GameLanguage gameLanguage(Context context) {
         GameLanguage language = GameLanguage.fromId(get(context, GAME_LANGUAGE, ""));
-        return language == null ? GameLanguage.ENGLISH : language;
+        if (language == null) return GameLanguage.ENGLISH;
+        return availableGameLanguages(context).contains(language) ? language : GameLanguage.ENGLISH;
     }
 
     static void setGameLanguage(Context context, GameLanguage language) throws IOException {
