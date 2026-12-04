@@ -200,7 +200,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           uint32_t(regs.draw_initiator.source_select));
     return true;
   }
-  if ((rect_list && !rect_list_gs_) || (point_list && !point_list_gs_)) {
+  if (rect_list && !rect_list_gs_) {
     ++backend.stats_.skipped_prim;
     return true;
   }
@@ -1424,6 +1424,15 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   // comes from the shader's own vfetch instructions, so it is the same on every
   // draw that uses this shader and adds no pipelines of its own.
   CompiledShader* vertex_compiled = patch_list ? vs->domain_compiled : vs->compiled;
+  const bool point_indexed = index_buffer_info && index_buffer_info->guest_base;
+  const bool point_sprite = point_list && ps != nullptr && !point_indexed;
+  if (point_sprite) {
+    // Expand each point into a 4-vertex instanced triangle strip directly in the
+    // vertex shader via RENUT_SPEC_POINT_SPRITE (eliminating point_list.geom).
+    topology = RenderPrimitiveTopology::TRIANGLE_STRIP;
+    cull = RenderCullMode::NONE;
+    for (auto& s : input_slots) s.classification = RenderInputSlotClassification::PER_INSTANCE_DATA;
+  }
   const bool fetch_spec = backend.swap.fetch_spec_mode_ && vertex_compiled && vertex_compiled->fetch_spec_module;
   // The table is the same on every draw of the shader. With key reuse the key
   // takes one hash of it (made once, kept on the shader) and the constants
@@ -1456,13 +1465,14 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     }
   }
   if (rel_active) spec_constants.emplace_back(RENUT_SPEC_REL_CONSTANTS, rel_variant);
+  if (point_sprite) spec_constants.emplace_back(RENUT_SPEC_POINT_SPRITE, 1u);
   // The pipeline key: the fields laid end to end and hashed once. Hashing
   // each field on its own was a few dozen XXH3 calls a draw.
   KeyBytes key_bytes;
   key_bytes.Put(vs->compiled);
   key_bytes.Put(ps ? ps->compiled : nullptr);
   key_bytes.Put(topology);
-  key_bytes.Put(uint8_t(rect_list | (point_list << 1) | (patch_list << 2)));
+  key_bytes.Put(uint8_t(rect_list | (patch_list << 2) | (point_sprite << 3)));
   key_bytes.Put(cull);
   key_bytes.Put(front_face);
   key_bytes.Put(color_count);
@@ -1555,6 +1565,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   for (const auto& s : input_slots) {
     key_bytes.Put(s.index);
     key_bytes.Put(s.stride);
+    key_bytes.Put(uint8_t(s.classification));
   }
   const uint64_t key = key_bytes.Hash();
   std::unique_ptr<RenderPipeline>* pipeline_node = pipeline_memo_.Find(key);
@@ -1568,7 +1579,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     if (fetch_table_hash) {
       // The table the key stood for, ahead of the relative-constants entry where
       // the list had it.
-      auto at = spec_constants.end() - (rel_active ? 1 : 0);
+      auto at = spec_constants.end() - (rel_active ? 1 : 0) - (point_sprite ? 1 : 0);
       std::vector<RenderSpecConstant> table;
       for (const auto& [slot, entry] : fetch_table) {
         for (uint32_t word = 0; word < 4; ++word) {
@@ -1582,7 +1593,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     desc.vertexShader = depth_strip ? depth_module
                         : fetch_spec ? vertex_compiled->fetch_spec_module.get()
                                      : vertex_compiled->module.get();
-    desc.geometryShader = rect_list ? rect_list_gs_.get() : point_list ? point_list_gs_.get() : nullptr;
+    desc.geometryShader = rect_list ? rect_list_gs_.get() : nullptr;
     desc.pixelShader = ps ? ps->compiled->module.get() : nullptr;
     desc.primitiveTopology = topology;
     desc.cullMode = cull;
@@ -1622,7 +1633,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       recipe.domain = patch_list;
       recipe.form = depth_strip ? (fetch_spec ? kRecipeDepthFetchSpec : kRecipeDepth)
                                 : (fetch_spec ? kRecipeFetchSpec : kRecipeModule);
-      recipe.gs = rect_list ? 1 : point_list ? 2 : 0;
+      recipe.gs = rect_list ? 1 : 0;
       recipe.desc = desc;
       recipe.elements = input_elements;
       if (!backend.pipelines.predict_desc_set_[ps ? 0 : 1] && !patch_list && !rect_list && !point_list) {
@@ -2026,7 +2037,7 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     Trace("{}", line);
   }
   backend.stats_.vertices += vertex_count;
-  if (rect_list || point_list) ++backend.stats_.gs_draws;
+  if (rect_list) ++backend.stats_.gs_draws;
   if (patch_list) {
     ++backend.stats_.patch_draws;
     backend.stats_.patch_vertices += vertex_count;
@@ -2053,6 +2064,12 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     pk.index_buffer = patch_grid->indices.get();
     pk.index_format = RenderFormat::R32_UINT;
     pk.count = draw_count;
+  } else if (point_sprite) {
+    pk.kind = DrawPacket::Kind::kPlain;
+    pk.count = 4;
+    pk.instances = draw_count;
+    pk.first = 0;
+    pk.first_instance = uint32_t(std::max(base_vertex, 0));
   } else {
     pk.kind = DrawPacket::Kind::kPlain;
     pk.count = draw_count;

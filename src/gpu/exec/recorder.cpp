@@ -198,7 +198,7 @@ void Recorder::EmitDraw(const DrawPacket& pk, const DeferredSlot* slots, uint32_
                                sizeof(VkDrawIndexedIndirectCommand));
       break;
     }
-    case DrawPacket::Kind::kPlain: L()->drawInstanced(pk.count, 1, pk.first, 0); break;
+    case DrawPacket::Kind::kPlain: L()->drawInstanced(pk.count, pk.instances, pk.first, pk.first_instance); break;
   }
   // Turnip on the Adreno 619 hangs the GPU (kgsl "GPU hang detected", VK_ERROR_DEVICE_LOST) a few seconds into the
   // heavier scenes when a draw that discards fragments and writes depth overlaps the draws after it in the same

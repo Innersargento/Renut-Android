@@ -223,13 +223,9 @@ bool GpuBackend::SetupContext() {
   if (PlumeQualcommDriver()) {
     draw.rect_list_gs_ = device_->createShader(k_rect_list_position_geom, sizeof(k_rect_list_position_geom), "main",
                                                RenderShaderFormat::SPIRV);
-    draw.point_list_gs_ = device_->createShader(k_point_list_position_geom, sizeof(k_point_list_position_geom),
-                                                "main", RenderShaderFormat::SPIRV);
   } else {
     draw.rect_list_gs_ = device_->createShader(k_rect_list_geom, sizeof(k_rect_list_geom), "main",
                                                RenderShaderFormat::SPIRV);
-    draw.point_list_gs_ = device_->createShader(k_point_list_geom, sizeof(k_point_list_geom), "main",
-                                                RenderShaderFormat::SPIRV);
   }
 
   streams.upload_used_ = 0;

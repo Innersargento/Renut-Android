@@ -1972,6 +1972,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 RENUT_DOMAIN_INPUT_LOCATION);
         }
         out += "\tin uint iVertexId : SV_VertexID,\n";
+        if (!isDomainShader)
+        {
+            out += "\tin uint iInstanceId : SV_InstanceID,\n";
+        }
     #endif
     #ifdef UNLEASHED_RECOMP
         if (hasIndexCount)
@@ -2162,7 +2166,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             }
             else if (!isPixelShader && i == 0)
             {
-                out += "float4(float(iVertexId), 0.0, 0.0, 0.0);\n";
+                out += "float4(float(g_SpecPointSprite != 0 ? iInstanceId : iVertexId), 0.0, 0.0, 0.0);\n";
             }
         #endif
         #ifdef UNLEASHED_RECOMP
@@ -2832,6 +2836,17 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                         // Only a point-list draw reads this, in the host's
                         // expansion into a sprite; see RENUT_POINT_SPRITE_LOCATION.
                         out += "\toPointSprite = float4(renutPointRadius(oPointSizeEdgeKill.x), 0.0, 0.0);\n";
+                        if (!isDomainShader)
+                        {
+                            out += "\tif (g_SpecPointSprite != 0) {\n";
+                            out += "\t\tfloat2 _pr = oPointSprite.xy;\n";
+                            out += "\t\tbool _pok = (oPos.w > 0.0 && oPos.z >= 0.0 && oPos.z <= oPos.w && _pr.x > 0.0 && _pr.y != 0.0);\n";
+                            out += "\t\tfloat2 _pc = float2(float((iVertexId >> 1u) & 1u), float(iVertexId & 1u));\n";
+                            out += "\t\tfloat4 _pe = float4(oPos.xy + (_pc * 2.0 - 1.0) * _pr * oPos.w, oPos.zw);\n";
+                            out += "\t\toPos = _pok ? _pe : float4(0.0, 0.0, 0.0, 0.0);\n";
+                            out += "\t\toPointSprite = float4(-1.0, 0.0, _pc);\n";
+                            out += "\t}\n";
+                        }
                     #else
                         out += "\toPos.xy += g_HalfPixelOffset * oPos.w;\n";
                     #endif

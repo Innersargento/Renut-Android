@@ -211,6 +211,7 @@ namespace renut::gpu {
     uint32_t stencil_ref = 0, stencil_mask = 0, stencil_write_mask = 0;
     uint64_t push[3] = {};
     uint32_t instances = 1;
+    uint32_t first_instance = 0;
     uint32_t constant_offsets[kConstantBindings] = {};
     // Per-draw textures: the draw's texture set (GpuBackend::DrawTextureSet); null with the bindless heaps.
     VkDescriptorSet texture_set = VK_NULL_HANDLE;

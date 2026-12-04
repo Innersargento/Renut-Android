@@ -147,6 +147,10 @@
 // mode 0..2 of g_VertexShaderConstantRel). Not a specialization constant.
 #define RENUT_SHADER_FLAG_REL_CONSTANTS  (1u << 30)
 #define RENUT_SPEC_REL_CONSTANTS         12
+// When non-zero, a vertex shader drawn as an instanced 4-vertex TRIANGLE_STRIP
+// expands its point sprite directly (eliminating point_list.geom): SV_InstanceID
+// supplies the guest vertex index and SV_VertexID (0..3) picks the quad corner.
+#define RENUT_SPEC_POINT_SPRITE          13
 #define RENUT_SHADER_EXPORT_FIRST(mask)  (((mask) >> 8) & 0xFF)
 #define RENUT_SHADER_EXPORT_LAST(mask)   (((mask) >> 16) & 0xFF)
 
@@ -363,6 +367,7 @@ float4 g_VertexShaderConstant(uint index)
 [[vk::binding(10, 4)]] cbuffer RenutVertexConstantsAll { float4 g_VertexConstantsAll[RENUT_SHADER_CONSTANT_COUNT]; };
 [[vk::binding(11, 4)]] cbuffer RenutVertexConstantsAllLarge { float4 g_VertexConstantsAllLarge[RENUT_REL_LARGE_COUNT]; };
 [[vk::constant_id(12)]] const uint g_SpecRelConstants = 0;
+[[vk::constant_id(13)]] const uint g_SpecPointSprite = 0;
 float4 g_VertexShaderConstantRel(uint index)
 {
     index = min(index, uint(RENUT_SHADER_CONSTANT_COUNT - 1));

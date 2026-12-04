@@ -77,7 +77,6 @@ struct Draw {
   template <typename... Args>
   void Trace(std::format_string<Args...> format, Args&&... args);
   std::unique_ptr<RenderShader> rect_list_gs_;
-  std::unique_ptr<RenderShader> point_list_gs_;
   // which classes: 1 framebuffers, 2 textures, 4 views, 8 buffers
 
   std::unique_ptr<RenderBuffer> upload_;

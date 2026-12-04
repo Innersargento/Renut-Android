@@ -419,7 +419,7 @@ void Pipelines::StartRecipes() {
             RenderGraphicsPipelineDesc desc = recipe.desc;
             desc.pipelineLayout = backend.layout_.get();
             desc.vertexShader = vs_module;
-            desc.geometryShader = recipe.gs == 1 ? backend.draw.rect_list_gs_.get() : recipe.gs == 2 ? backend.draw.point_list_gs_.get() : nullptr;
+            desc.geometryShader = recipe.gs == 1 ? backend.draw.rect_list_gs_.get() : nullptr;
             desc.pixelShader = recipe.ps ? ps.module.get() : nullptr;
             desc.inputElements = recipe.elements.data();
             desc.inputElementsCount = uint32_t(recipe.elements.size());
