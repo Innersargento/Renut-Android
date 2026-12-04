@@ -331,3 +331,17 @@ REX_HOOK_RAW(sub_82267268) {
   if (t_placing_marker && Widened() && ctx.r4.u32) StoreF32(ctx.r4.u32, LoadF32(ctx.r4.u32) - XuiOffset());
   __imp__sub_82267268(ctx, base);
 }
+
+// HRESULT D3DXGetImageInfoFromFileInMemory(LPCVOID, UINT, D3DXIMAGE_INFO*) [0x82721CE8]:
+// sub_8231A3C8 (photo thumbnail) and sub_8231A4E0 (photo load) reject images wider than 1280,
+// leaving the thumbnail buffer null when saving a widescreen photo. Neither uses the reported
+// width for anything else; clamp widths up to the widest widescreen screen back to 1280.
+extern "C" void __imp__sub_82721CE8(PPCContext& __restrict, uint8_t*);
+REX_HOOK_RAW(sub_82721CE8) {
+  const uint32_t info_va = ctx.r5.u32;
+  __imp__sub_82721CE8(ctx, base);
+  if (ctx.r3.s32 >= 0 && info_va) {
+    const uint32_t width = LoadU32(info_va);
+    if (width > kNativeWidth && width <= WidthForAspect(kMaxAspect)) StoreU32(info_va, kNativeWidth);
+  }
+}
