@@ -466,8 +466,10 @@ void Textures::DumpTexture(const xenos::TextureFetch& fetch,
 // A stacked texture's Z picks a slice of an array and follows the fetch
 // constant's mode like any other axis: the water's runs far past the end of its
 // stack with the clock and relies on repeating.
-uint32_t Textures::GetSampler(const xenos::TextureFetch& fetch) {
+uint32_t Textures::GetSampler(const xenos::TextureFetch& fetch, int32_t extra_bias) {
   const bool stack_wrap = fetch.stacked;
+  // The bias has five fractional bits, ten in all (signed).
+  const int32_t lod_bias = std::clamp(int32_t(fetch.lod_bias) + extra_bias, -512, 511);
   // The anisotropy the fetch gets: what it asks for within renut_plume_aniso_max, which a change of the option
   // moves live, so the sampler made for another maximum is another sampler (a fetch without anisotropy has one).
   uint32_t anisotropy = 1;
@@ -479,7 +481,7 @@ uint32_t Textures::GetSampler(const xenos::TextureFetch& fetch) {
                        (uint32_t(fetch.mip_filter) << 4) | (uint32_t(fetch.aniso_filter) << 6) |
                        (uint32_t(fetch.clamp_x) << 9) | (uint32_t(fetch.clamp_y) << 12) |
                        (uint32_t(fetch.clamp_z) << 15) | (uint32_t(fetch.stacked) << 18) |
-                       ((uint32_t(fetch.lod_bias) & 0x3FF) << 19) | (stack_wrap ? 1u << 30 : 0u) |
+                       ((uint32_t(lod_bias) & 0x3FF) << 19) | (stack_wrap ? 1u << 30 : 0u) |
                        (uint64_t(anisotropy) << 32);
   if (const uint32_t* memo = sampler_memo_.Find(key)) return *memo;
   auto found = sampler_indices_.find(key);
@@ -518,8 +520,7 @@ uint32_t Textures::GetSampler(const xenos::TextureFetch& fetch) {
   desc.addressV = address(fetch.clamp_y);
   // The stack's Z is a layer index (normalised): the water's runs far past the end and repeats.
   desc.addressW = fetch.stacked && !stack_wrap ? RenderTextureAddressMode::CLAMP : address(fetch.clamp_z);
-  // The bias has five fractional bits.
-  desc.mipLODBias = float(fetch.lod_bias) / 32.0f;
+  desc.mipLODBias = float(lod_bias) / 32.0f;
   if (anisotropy > 1) {
     desc.anisotropyEnabled = true;
     desc.maxAnisotropy = anisotropy;

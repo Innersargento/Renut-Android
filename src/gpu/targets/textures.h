@@ -16,7 +16,8 @@ struct Textures {
   uint32_t GetGuestCubeTexture(const xenos::TextureFetch& fetch);
   uint32_t GetGuestStackedTexture(const xenos::TextureFetch& fetch);
   uint32_t GetGuestVolumeTexture(const xenos::TextureFetch& fetch);
-  uint32_t GetSampler(const xenos::TextureFetch& fetch);
+  // `extra_bias`: added to the fetch's LOD bias, in 1/32 (the scene drawn smaller for the upscaler).
+  uint32_t GetSampler(const xenos::TextureFetch& fetch, int32_t extra_bias = 0);
   // Never invalidated: a fetch constant always describes the same layout. The
   // contents behind it are checked separately, once a frame, in GetGuestTexture.
   std::unordered_map<uint64_t, FetchLayout> fetch_layouts_;

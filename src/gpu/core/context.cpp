@@ -173,6 +173,7 @@ bool GpuBackend::SetupContext() {
   targets.target_scale_ = Targets::TargetScaleOption();
   targets.internal_scale_ = Targets::SceneScaleOption();
   targets.upscale_ = renut::SceneUpscaleWanted();
+  targets.scene_mip_bias_ = targets.upscale_ ? Targets::SceneMipBias(targets.internal_scale_, targets.target_scale_) : 0;
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume internal resolution: {}/{} of the guest's{}", targets.internal_scale_,
                   kScaleFull, targets.upscale_ ? ", the scene upscaled by SGSR2" : "");
   targets.ReadReflectionOption();

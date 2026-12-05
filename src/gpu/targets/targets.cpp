@@ -554,6 +554,11 @@ uint32_t Targets::SceneScaleOption() {
   }
 }
 
+int32_t Targets::SceneMipBias(uint32_t scene_scale, uint32_t target_scale) {
+  if (!scene_scale || scene_scale >= target_scale) return 0;
+  return int32_t(std::lround(std::log2(double(scene_scale) / double(target_scale)) * 32.0));
+}
+
 void Targets::RefreshQuality() {
   const uint32_t shadow = ShadowScaleOption();
   const uint32_t target_scale = TargetScaleOption();
@@ -571,6 +576,7 @@ void Targets::RefreshQuality() {
   shadow_scale_ = shadow;
   target_scale_ = target_scale;
   internal_scale_ = internal;
+  scene_mip_bias_ = upscale ? SceneMipBias(internal, target_scale) : 0;
   msaa_samples_ = samples;
   upscale_ = upscale;
   backend.upscale.Reset();

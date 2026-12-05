@@ -48,6 +48,10 @@ struct Targets {
   // The scene's own colour and depth surfaces: the target, or, with the upscaler, its preset's fraction of the
   // target (quality 3/4, balanced 2/3, performance 1/2).
   uint32_t internal_scale_ = kScaleFull;
+  // The LOD bias (1/32) the scene's draws add to their samplers while it is drawn smaller for the upscaler:
+  // log2(scene / target), so that its textures keep the detail of the target's resolution (Upscale).
+  int32_t scene_mip_bias_ = 0;
+  static int32_t SceneMipBias(uint32_t scene_scale, uint32_t target_scale);
   // renut_plume_sgsr2 on (renut::SceneUpscaleWanted): internal_scale_ is then the scale of the scene's MSAA pair
   // only (the game is kept in MSAA mode 1 or more), the post-processing pair is drawn at target_scale_, and
   // Upscale brings the scene up to it when it is resolved.

@@ -346,12 +346,15 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
     return shader->texture_mask;
   };
   uint32_t used_slots = slots_of(vs) | slots_of(ps);
+  // Drawn smaller for the upscaler: the textures sampled as at the target's resolution (Targets::scene_mip_bias_).
+  const Target* drawn = color_count ? colors[0] : depth;
+  const int32_t mip_bias = drawn && drawn->upscale_scene ? backend.targets.scene_mip_bias_ : 0;
   for (uint32_t remaining = used_slots; remaining;) {
     const uint32_t slot = uint32_t(__builtin_ctz(remaining));
     remaining &= remaining - 1;
     xenos::TextureFetch fetch = regs.GetTextureFetch(slot);
     if (fetch.type != xenos::FetchConstantType::kTexture) continue;
-    sampler_descriptor[slot] = backend.textures.GetSampler(fetch);
+    sampler_descriptor[slot] = backend.textures.GetSampler(fetch, mip_bias);
     Resolved* found = FindResolved(fetch.base_address << 12);
     // Without shadows (renut_plume_no_shadows) the casters are dropped, which empties the maps that are drawn
     // every frame: the two cascades around the player. The materials read three (slots 15, 14 and 13, picked by
