@@ -1,0 +1,75 @@
+#version 450
+// The scene's depth, drawn smaller for the upscaler, brought up to the target's size after SGSR2 has upscaled its
+// colour (gpu/targets/upscale.cpp, Upscale::DisplayDepth). What follows the scene (the fog, the depth of field, the
+// particles and effects tested against the depth) reads it by pixel position at the target's size.
+//
+// Each output pixel takes the depth of the scene's pixels around the point it shows, with the jitter the scene was
+// drawn with taken out (as sgsr2_upscale.comp places them):
+// - where the four agree (one surface), their bilinear blend, so that sloped surfaces have no steps;
+// - at an edge, the one whose colour is nearest to the upscaled colour of the output pixel: the edge then follows
+//   the upscaled picture's instead of the blocks of the smaller one. A blend there would be a depth no object has.
+// The stencil (y) is always one pixel's, never blended.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform highp sampler2D InputDepth;   // render size (RG32F: reversed depth, stencil)
+layout(set = 0, binding = 1) uniform highp sampler2D InputColor;   // render size
+layout(set = 0, binding = 2) uniform highp sampler2D OutputColor;  // display size, the upscaled scene
+layout(set = 0, binding = 3, rg32f) uniform writeonly highp image2D OutputDepth;
+
+layout(push_constant) uniform Params {
+  vec4 clipToPrevClip[4];
+  vec4 sizes;           // render width, height, display width, height
+  vec4 jitterExposure;  // jitter x, y (render pixels), pre-exposure, horizontal FOV factor
+  vec4 misc;
+} params;
+
+// Relative difference of the four depths under which they are one surface.
+const float kSameSurface = 0.05;
+
+void main() {
+  const ivec2 displaySize = ivec2(params.sizes.zw);
+  const ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(pos, displaySize))) return;
+  const ivec2 renderMax = ivec2(params.sizes.xy) - 1;
+
+  // The scene's pixel i holds the point at i + 0.5 - jitter (render pixels).
+  const vec2 point = (vec2(pos) + 0.5) * params.sizes.xy / params.sizes.zw;
+  const vec2 texel = point + params.jitterExposure.xy - 0.5;
+  const vec2 base = floor(texel);
+  const vec2 f = texel - base;
+  const ivec2 p00 = clamp(ivec2(base), ivec2(0), renderMax);
+  const ivec2 p11 = clamp(ivec2(base) + 1, ivec2(0), renderMax);
+  ivec2 p[4] = ivec2[4](p00, ivec2(p11.x, p00.y), ivec2(p00.x, p11.y), p11);
+  const float w[4] = float[4]((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+
+  vec2 d[4];
+  float dmin = 1.0e30, dmax = 0.0;
+  int nearest = 0;
+  for (int i = 0; i < 4; ++i) {
+    d[i] = texelFetch(InputDepth, p[i], 0).xy;
+    dmin = min(dmin, d[i].x);
+    dmax = max(dmax, d[i].x);
+    if (w[i] > w[nearest]) nearest = i;
+  }
+
+  vec2 depth;
+  if (dmax - dmin <= kSameSurface * dmax) {
+    depth = vec2(d[0].x * w[0] + d[1].x * w[1] + d[2].x * w[2] + d[3].x * w[3], d[nearest].y);
+  } else {
+    const vec3 target = texelFetch(OutputColor, pos, 0).rgb;
+    int best = nearest;
+    float bestScore = 1.0e30;
+    for (int i = 0; i < 4; ++i) {
+      const vec3 c = texelFetch(InputColor, p[i], 0).rgb;
+      const vec3 diff = abs(c - target);
+      // The farther pixels pay a little more, so that a tie goes to the nearest.
+      const float score = (diff.r + diff.g + diff.b) * (2.0 - w[i]);
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    }
+    depth = d[best];
+  }
+  imageStore(OutputDepth, pos, vec4(depth, 0.0, 0.0));
+}

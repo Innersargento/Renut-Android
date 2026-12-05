@@ -32,8 +32,10 @@ struct Upscale {
 
  private:
   bool CreatePipelines();
-  // The scene's depth, drawn smaller, at the target's size in its place (see Run).
-  void DisplayDepth(Resolved& depth, uint32_t w, uint32_t h, uint32_t display_w, uint32_t display_h);
+  // The scene's depth, drawn smaller, at the target's size in its place (sgsr2_depth.comp, guided by the upscaled
+  // colour in `dest` and the scene's in `low_color`). `params`: Run's push constants.
+  void DisplayDepth(Resolved& depth, RenderTexture* low_color, Resolved& dest, uint32_t display_w,
+                    uint32_t display_h, const void* params, uint32_t params_size);
   bool EnsureImages(uint32_t render_w, uint32_t render_h, uint32_t display_w, uint32_t display_h,
                     RenderFormat input_format, uint32_t input_samples);
   void NextJitter(uint32_t render_w, uint32_t display_w);
@@ -56,12 +58,15 @@ struct Upscale {
   float drawn_jitter_x_ = 0.f, drawn_jitter_y_ = 0.f;
   // Pipelines (one convert, an upscale per output format), their layouts and samplers.
   bool failed_ = false;
-  VkShaderModule convert_module_ = VK_NULL_HANDLE, upscale_module_[2] = {};
-  VkDescriptorSetLayout convert_set_layout_ = VK_NULL_HANDLE, upscale_set_layout_ = VK_NULL_HANDLE;
-  VkPipelineLayout convert_layout_ = VK_NULL_HANDLE, upscale_layout_ = VK_NULL_HANDLE;
+  VkShaderModule convert_module_ = VK_NULL_HANDLE, upscale_module_[2] = {}, depth_module_ = VK_NULL_HANDLE;
+  VkDescriptorSetLayout convert_set_layout_ = VK_NULL_HANDLE, upscale_set_layout_ = VK_NULL_HANDLE,
+                        depth_set_layout_ = VK_NULL_HANDLE;
+  VkPipelineLayout convert_layout_ = VK_NULL_HANDLE, upscale_layout_ = VK_NULL_HANDLE, depth_layout_ = VK_NULL_HANDLE;
   VkPipeline convert_pipeline_ = VK_NULL_HANDLE, upscale_pipeline_[2] = {};  // [0] RGBA16F, [1] RGBA8
+  VkPipeline depth_pipeline_ = VK_NULL_HANDLE;
   VkSampler nearest_ = VK_NULL_HANDLE, linear_ = VK_NULL_HANDLE;
-  static constexpr uint32_t kSetsPerSlot = 8;
+  // Three sets a run (convert, upscale, depth).
+  static constexpr uint32_t kSetsPerSlot = 9;
   VkDescriptorPool pool_[kPlumeFramesInFlight] = {};
   uint32_t pool_used_[kPlumeFramesInFlight] = {};
   // The images: motion and depth clip, colour as YCoCg (render size), the two histories (display size), and the

@@ -132,7 +132,8 @@ bool Upscale::Wants(const Target& source, bool depth) const {
          (source.format == RenderFormat::R8G8B8A8_UNORM || source.format == RenderFormat::R16G16B16A16_FLOAT);
 }
 
-void Upscale::DisplayDepth(Resolved& depth, uint32_t w, uint32_t h, uint32_t display_w, uint32_t display_h) {
+void Upscale::DisplayDepth(Resolved& depth, RenderTexture* low_color, Resolved& dest, uint32_t display_w,
+                           uint32_t display_h, const void* params, uint32_t params_size) {
   // What follows the scene (the depth of field, the fog, the depth the interface is tested against) is drawn at
   // the target's size and reads the scene's depth by its pixel position: from the smaller texture it took the
   // depth of a point twice as far from the corner at half size (buildings' outlines in the sky, blocky edges).
@@ -143,18 +144,42 @@ void Upscale::DisplayDepth(Resolved& depth, uint32_t w, uint32_t h, uint32_t dis
                                                backend.targets.target_scale_, true);
   if (&full != &depth || !full.texture || full.texture.get() == small || full.spare.texture.get() != small) return;
   // The spare's layout is tracked there now.
-  backend.targets.Transition(small, small_layout, RenderTextureLayout::COPY_SOURCE);
-  backend.targets.Transition(full.texture.get(), full.layout, RenderTextureLayout::COPY_DEST);
   full.spare.layout = small_layout;
-  VkImageBlit region = {};
-  region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  region.srcOffsets[1] = {int32_t(w), int32_t(h), 1};
-  region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  region.dstOffsets[1] = {int32_t(display_w), int32_t(display_h), 1};
+  VkDevice vk_device = static_cast<VulkanDevice*>(backend.device_)->vk;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  VkDescriptorSetAllocateInfo alloc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  alloc.descriptorPool = pool_[backend.slot_];
+  alloc.descriptorSetCount = 1;
+  alloc.pSetLayouts = &depth_set_layout_;
+  if (vkAllocateDescriptorSets(vk_device, &alloc, &set) != VK_SUCCESS) return;
+  ++pool_used_[backend.slot_];
+  auto view = [](RenderTexture* texture) { return static_cast<VulkanTexture*>(texture)->imageView; };
+  constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  const VkDescriptorImageInfo images[4] = {{nearest_, view(small), kRead},
+                                           {nearest_, view(low_color), kRead},
+                                           {nearest_, view(dest.texture.get()), kRead},
+                                           {VK_NULL_HANDLE, view(full.texture.get()), VK_IMAGE_LAYOUT_GENERAL}};
+  VkWriteDescriptorSet writes[4] = {};
+  for (uint32_t i = 0; i < 4; ++i) {
+    writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[i].dstSet = set;
+    writes[i].dstBinding = i;
+    writes[i].descriptorCount = 1;
+    writes[i].descriptorType = i == 3 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[i].pImageInfo = &images[i];
+  }
+  vkUpdateDescriptorSets(vk_device, 4, writes, 0, nullptr);
+  // The upscaled colour was just written by the upscale pass; the smaller depth and colour are already read.
+  const RenderTextureBarrier before[2] = {RenderTextureBarrier(dest.texture.get(), RenderTextureLayout::SHADER_READ),
+                                          RenderTextureBarrier(full.texture.get(), RenderTextureLayout::GENERAL)};
+  backend.recorder.L()->barriers(RenderBarrierStage::COMPUTE, before, 2);
+  dest.layout = RenderTextureLayout::SHADER_READ;
+  full.layout = RenderTextureLayout::GENERAL;
   VkCommandBuffer cb = static_cast<VulkanCommandList*>(backend.recorder.L())->vk;
-  vkCmdBlitImage(cb, static_cast<VulkanTexture*>(small)->vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                 static_cast<VulkanTexture*>(full.texture.get())->vk, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
-                 VK_FILTER_NEAREST);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, depth_pipeline_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, depth_layout_, 0, 1, &set, 0, nullptr);
+  vkCmdPushConstants(cb, depth_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, params_size, params);
+  vkCmdDispatch(cb, (display_w + 7) / 8, (display_h + 7) / 8, 1);
   backend.targets.Transition(full.texture.get(), full.layout, RenderTextureLayout::SHADER_READ);
   full.scale = backend.targets.target_scale_;
   ++full.generation;
@@ -183,6 +208,7 @@ bool Upscale::CreatePipelines() {
     return vkCreateShaderModule(vk_device, &info, nullptr, &out) == VK_SUCCESS;
   };
   if (!module(k_sgsr2_convert_comp, sizeof(k_sgsr2_convert_comp), convert_module_) ||
+      !module(k_sgsr2_depth_comp, sizeof(k_sgsr2_depth_comp), depth_module_) ||
       !module(k_sgsr2_upscale_comp, sizeof(k_sgsr2_upscale_comp), upscale_module_[0]) ||
       !module(k_sgsr2_upscale_rgba8_comp, sizeof(k_sgsr2_upscale_rgba8_comp), upscale_module_[1])) {
     return false;
@@ -204,7 +230,9 @@ bool Upscale::CreatePipelines() {
   constexpr VkDescriptorType kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   const VkDescriptorType convert_types[4] = {kSampled, kSampled, kStorage, kStorage};
   const VkDescriptorType upscale_types[6] = {kSampled, kSampled, kSampled, kSampled, kStorage, kStorage};
-  if (!set_layout(convert_types, 4, convert_set_layout_) || !set_layout(upscale_types, 6, upscale_set_layout_)) {
+  const VkDescriptorType depth_types[4] = {kSampled, kSampled, kSampled, kStorage};
+  if (!set_layout(convert_types, 4, convert_set_layout_) || !set_layout(upscale_types, 6, upscale_set_layout_) ||
+      !set_layout(depth_types, 4, depth_set_layout_)) {
     return false;
   }
   auto pipeline_layout = [&](VkDescriptorSetLayout set, VkPipelineLayout& out) {
@@ -216,7 +244,8 @@ bool Upscale::CreatePipelines() {
     info.pPushConstantRanges = &range;
     return vkCreatePipelineLayout(vk_device, &info, nullptr, &out) == VK_SUCCESS;
   };
-  if (!pipeline_layout(convert_set_layout_, convert_layout_) || !pipeline_layout(upscale_set_layout_, upscale_layout_)) {
+  if (!pipeline_layout(convert_set_layout_, convert_layout_) || !pipeline_layout(upscale_set_layout_, upscale_layout_) ||
+      !pipeline_layout(depth_set_layout_, depth_layout_)) {
     return false;
   }
   auto pipeline = [&](VkShaderModule shader, VkPipelineLayout layout, VkPipeline& out) {
@@ -233,7 +262,8 @@ bool Upscale::CreatePipelines() {
     return true;
   };
   if (!pipeline(upscale_module_[0], upscale_layout_, upscale_pipeline_[0]) ||
-      !pipeline(upscale_module_[1], upscale_layout_, upscale_pipeline_[1])) {
+      !pipeline(upscale_module_[1], upscale_layout_, upscale_pipeline_[1]) ||
+      !pipeline(depth_module_, depth_layout_, depth_pipeline_)) {
     return false;
   }
   auto sampler = [&](VkFilter filter, VkSampler& out) {
@@ -245,7 +275,8 @@ bool Upscale::CreatePipelines() {
     return vkCreateSampler(vk_device, &info, nullptr, &out) == VK_SUCCESS;
   };
   if (!sampler(VK_FILTER_NEAREST, nearest_) || !sampler(VK_FILTER_LINEAR, linear_)) return false;
-  const VkDescriptorPoolSize sizes[2] = {{kSampled, 6 * kSetsPerSlot}, {kStorage, 2 * kSetsPerSlot}};
+  // Per run: 2 + 4 + 3 sampled, 2 + 2 + 1 storage, in three sets.
+  const VkDescriptorPoolSize sizes[2] = {{kSampled, 3 * kSetsPerSlot}, {kStorage, 5 * kSetsPerSlot / 3}};
   for (uint32_t i = 0; i < kPlumeFramesInFlight; ++i) {
     VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     info.maxSets = kSetsPerSlot;
@@ -339,7 +370,7 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
     jitter_x_ = jitter_y_ = 0.f;
     return fail("pipelines not made");
   }
-  if (pool_used_[slot] + 2 > kSetsPerSlot) return fail("descriptor sets used up this frame");
+  if (pool_used_[slot] + 3 > kSetsPerSlot) return fail("descriptor sets used up this frame");
   if (!EnsureImages(w, h, display_w, display_h, source.format, source.samples)) return fail("images not made");
 
   // The parameters, and whether the history still stands.
@@ -454,7 +485,7 @@ bool Upscale::Run(Target& source, uint32_t w, uint32_t h, Resolved& dest, uint32
   // The compute layout's push constants may disturb the graphics ones.
   backend.targets.pushed_constants_[0] = backend.targets.pushed_constants_[1] = backend.targets.pushed_constants_[2] = UINT64_MAX;
 
-  DisplayDepth(*depth, w, h, display_w, display_h);
+  DisplayDepth(*depth, input, dest, display_w, display_h, &params, sizeof(params));
 
   // This frame becomes the previous one.
   std::memcpy(prev_view_proj_, view_proj_, sizeof(view_proj_));
@@ -483,19 +514,19 @@ void Upscale::Destroy() {
     pool_[i] = VK_NULL_HANDLE;
     pool_used_[i] = 0;
   }
-  for (VkPipeline* pipeline : {&convert_pipeline_, &upscale_pipeline_[0], &upscale_pipeline_[1]}) {
+  for (VkPipeline* pipeline : {&convert_pipeline_, &upscale_pipeline_[0], &upscale_pipeline_[1], &depth_pipeline_}) {
     if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(vk_device, *pipeline, nullptr);
     *pipeline = VK_NULL_HANDLE;
   }
-  for (VkPipelineLayout* layout : {&convert_layout_, &upscale_layout_}) {
+  for (VkPipelineLayout* layout : {&convert_layout_, &upscale_layout_, &depth_layout_}) {
     if (*layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(vk_device, *layout, nullptr);
     *layout = VK_NULL_HANDLE;
   }
-  for (VkDescriptorSetLayout* layout : {&convert_set_layout_, &upscale_set_layout_}) {
+  for (VkDescriptorSetLayout* layout : {&convert_set_layout_, &upscale_set_layout_, &depth_set_layout_}) {
     if (*layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(vk_device, *layout, nullptr);
     *layout = VK_NULL_HANDLE;
   }
-  for (VkShaderModule* shader : {&convert_module_, &upscale_module_[0], &upscale_module_[1]}) {
+  for (VkShaderModule* shader : {&convert_module_, &upscale_module_[0], &upscale_module_[1], &depth_module_}) {
     if (*shader != VK_NULL_HANDLE) vkDestroyShaderModule(vk_device, *shader, nullptr);
     *shader = VK_NULL_HANDLE;
   }
