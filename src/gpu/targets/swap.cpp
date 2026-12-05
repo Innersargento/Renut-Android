@@ -83,8 +83,13 @@ void Swap::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbuffer_width,
     Resolved& r = *found;
     backend.targets.Transition(r.texture.get(), r.layout, present_layout);
     source = r.texture.get();
-    frontbuffer_width = std::min(frontbuffer_width, r.width);
-    frontbuffer_height = std::min(frontbuffer_height, r.height);
+    // The guest's front buffer size in the texture's host pixels: smaller or larger than the guest's with the
+    // internal resolution option (Resolved::scale).
+    const auto at_scale = [&](uint32_t guest) {
+      return uint32_t((uint64_t(guest) * r.scale + kScaleFull - 1) / kScaleFull);
+    };
+    frontbuffer_width = std::min(at_scale(frontbuffer_width), r.width);
+    frontbuffer_height = std::min(at_scale(frontbuffer_height), r.height);
   }
   if (!source && (backend.swaps_ < 5 || backend.swaps_ % 600 == 0)) {
     REXLOG_CAT_WARN(rex::log::renut, "Renut: Plume swap {}: front {:08X} {}x{} not among the {} resolved targets (nothing to show)",

@@ -540,7 +540,10 @@ uint32_t Targets::ShadowScaleOption() {
 }
 
 uint32_t Targets::TargetScaleOption() {
-  return kScaleFull - kScaleFull / 4 * uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
+  // full, 3/4, 1/2, then above the guest's: 5/4 (900p), 3/2 (1080p), 2 (1440p).
+  static constexpr uint32_t kScales[] = {kScaleFull,         kScaleFull * 3 / 4, kScaleFull / 2,
+                                         kScaleFull * 5 / 4, kScaleFull * 3 / 2, kScaleFull * 2};
+  return kScales[std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 5)];
 }
 
 uint32_t Targets::SceneScaleOption() {

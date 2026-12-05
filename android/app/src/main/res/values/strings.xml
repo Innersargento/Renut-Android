@@ -136,6 +136,9 @@
     <string name="internal_resolution_full">Completa · 720p</string>
     <string name="internal_resolution_three_quarters">3/4 · 540p</string>
     <string name="internal_resolution_half">Metade · 360p</string>
+    <string name="internal_resolution_900p">1,25x · 900p</string>
+    <string name="internal_resolution_1080p">1,5x · 1080p</string>
+    <string name="internal_resolution_1440p">2x · 1440p</string>
     <string name="settings_upscaler">Upscaler (SGSR2)</string>
     <string name="upscaler_off">Desativado</string>
     <string name="upscaler_performance">Desempenho · 1/2</string>

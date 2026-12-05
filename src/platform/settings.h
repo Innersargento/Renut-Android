@@ -85,9 +85,10 @@ class Settings final : public rex::SettingOwner {
                "the cached atlas is not touched). The maps are drawn and resolved smaller and sampled "
                "with the same coordinates. Read at start.", rex::Range{0, 2});
   REX_SETTING(rex::i32, plume_internal_resolution, 0,
-              "Internal resolution of the scene: 0 full, 1 three quarters (960x540), 2 half (640x360) of "
-               "the guest's 1280x720. The scene's colour and depth surfaces are drawn smaller, resolved "
-               "smaller and shown stretched. Read at start.", rex::Range{0, 2});
+              "Internal resolution of the scene: 0 full, 1 three quarters (960x540), 2 half (640x360), "
+               "3 one and a quarter (1600x900), 4 one and a half (1920x1080), 5 twice (2560x1440) "
+               "the guest's 1280x720. The screen's colour and depth surfaces are drawn at that size, "
+               "resolved at it and fitted to the window. Followed live.", rex::Range{0, 5});
   REX_SETTING(rex::i32, plume_sgsr2, 0,
               "Snapdragon Game Super Resolution 2 (temporal, camera motion from the depth, gpu/targets/upscale.cpp): "
                "0 off, 1 quality (the 3D scene drawn at 3/4 of the internal resolution), 2 balanced (2/3), 3 "

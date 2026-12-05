@@ -136,6 +136,9 @@
     <string name="internal_resolution_full">完整 · 720p</string>
     <string name="internal_resolution_three_quarters">3/4 · 540p</string>
     <string name="internal_resolution_half">一半 · 360p</string>
+    <string name="internal_resolution_900p">1.25x · 900p</string>
+    <string name="internal_resolution_1080p">1.5x · 1080p</string>
+    <string name="internal_resolution_1440p">2x · 1440p</string>
     <string name="settings_upscaler">超分辨率 (SGSR2)</string>
     <string name="upscaler_off">关闭</string>
     <string name="upscaler_performance">性能 · 1/2</string>

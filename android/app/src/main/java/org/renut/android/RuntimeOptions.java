@@ -118,6 +118,16 @@ final class RuntimeOptions {
     static final String UPSCALER = "renut_plume_sgsr2";
     /** The values of the upscaler's choices, in the order they are shown: off, performance, balanced, quality. */
     static final String[] UPSCALER_VALUES = {"0", "3", "2", "1"};
+    /** The internal resolution's choices, largest first: 1440p, 1080p, 900p, 720p (the game's), 540p, 360p. */
+    static final String[] RESOLUTION_VALUES = {"5", "4", "3", "0", "1", "2"};
+    static final int[] RESOLUTION_LABELS = {R.string.internal_resolution_1440p, R.string.internal_resolution_1080p,
+        R.string.internal_resolution_900p, R.string.internal_resolution_full, R.string.internal_resolution_three_quarters,
+        R.string.internal_resolution_half};
+    /** The position of a saved internal resolution among the choices (the game's 720p when unknown). */
+    static int resolutionIndex(String value) {
+        int index = java.util.Arrays.asList(RESOLUTION_VALUES).indexOf(value);
+        return index < 0 ? 3 : index;
+    }
     /** The position of a saved upscaler value among the choices (off when unknown). */
     static int upscalerIndex(String value) {
         int index = java.util.Arrays.asList(UPSCALER_VALUES).indexOf(value);
@@ -287,8 +297,8 @@ final class RuntimeOptions {
             || key.equals("log_level") && LEVELS.contains(value)
             || key.equals(UPSCALER) && java.util.Arrays.asList(UPSCALER_VALUES).contains(value)
             || key.equals(ANISO) && java.util.Arrays.stream(ANISO_VALUES).anyMatch(v -> Integer.toString(v).equals(value))
-            || (key.equals(TEXTURE_QUALITY) || key.equals(SHADOW_QUALITY) || key.equals(INTERNAL_RESOLUTION)
-                || key.equals(MSAA))
+            || key.equals(INTERNAL_RESOLUTION) && java.util.Arrays.asList(RESOLUTION_VALUES).contains(value)
+            || (key.equals(TEXTURE_QUALITY) || key.equals(SHADOW_QUALITY) || key.equals(MSAA))
                 && (value.equals("0") || value.equals("1") || value.equals("2"))
             || key.equals(CHEAT_SKIN) && java.util.Arrays.asList(SKINS).contains(value)
             || key.equals(ASPECT_RATIO) && java.util.Arrays.asList(ASPECT_RATIOS).contains(value)

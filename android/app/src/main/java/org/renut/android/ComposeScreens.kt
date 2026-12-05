@@ -748,10 +748,9 @@ private val SKIN_LABELS = listOf(
     var shadowQuality by remember {
         mutableStateOf((activity.uiRuntimeOption(RuntimeOptions.SHADOW_QUALITY, "0").toIntOrNull() ?: 0).coerceIn(0, 2))
     }
-    val resolutionLevels = listOf(stringResource(R.string.internal_resolution_full),
-        stringResource(R.string.internal_resolution_three_quarters), stringResource(R.string.internal_resolution_half))
+    val resolutionLevels = RuntimeOptions.RESOLUTION_LABELS.map { stringResource(it) }
     var internalResolution by remember {
-        mutableStateOf((activity.uiRuntimeOption(RuntimeOptions.INTERNAL_RESOLUTION, "0").toIntOrNull() ?: 0).coerceIn(0, 2))
+        mutableStateOf(RuntimeOptions.resolutionIndex(activity.uiRuntimeOption(RuntimeOptions.INTERNAL_RESOLUTION, "0")))
     }
     val upscalerLevels = listOf(R.string.upscaler_off, R.string.upscaler_performance, R.string.upscaler_balanced,
         R.string.upscaler_quality).map { stringResource(it) }
@@ -866,7 +865,7 @@ private val SKIN_LABELS = listOf(
                     resolutionLevels, !busy) { choice ->
                     val level = resolutionLevels.indexOf(choice).coerceAtLeast(0)
                     internalResolution = level
-                    activity.uiSetRuntimeOption(RuntimeOptions.INTERNAL_RESOLUTION, level.toString())
+                    activity.uiSetRuntimeOption(RuntimeOptions.INTERNAL_RESOLUTION, RuntimeOptions.RESOLUTION_VALUES[level])
                 }
                 SingleChoiceSelector(stringResource(R.string.settings_upscaler), upscalerLevels[upscaler], upscalerLevels, !busy) { choice ->
                     val level = upscalerLevels.indexOf(choice).coerceAtLeast(0)
@@ -1364,7 +1363,9 @@ private val SidebarWidth = 360.dp
     var noShadows by remember { mutableStateOf(activity.uiGraphicsOption("renut_plume_no_shadows", "false") == "true") }
     var noBloom by remember { mutableStateOf(activity.uiGraphicsOption(RuntimeOptions.NO_BLOOM, "false") == "true") }
     var textureQuality by remember { mutableStateOf(level(RuntimeOptions.TEXTURE_QUALITY)) }
-    var resolution by remember { mutableStateOf(level(RuntimeOptions.INTERNAL_RESOLUTION)) }
+    var resolution by remember {
+        mutableStateOf(RuntimeOptions.resolutionIndex(activity.uiGraphicsOption(RuntimeOptions.INTERNAL_RESOLUTION, "0")))
+    }
     var upscaler by remember {
         mutableStateOf(RuntimeOptions.upscalerIndex(activity.uiGraphicsOption(RuntimeOptions.UPSCALER, "0")))
     }
@@ -1411,9 +1412,9 @@ private val SidebarWidth = 360.dp
             activity.uiSetGraphicsOption(RuntimeOptions.REFLECTIONS, RuntimeOptions.REFLECTION_LEVELS[it])
         }
         SidebarChoice(stringResource(R.string.settings_internal_resolution), resolution,
-            listOf(R.string.internal_resolution_full, R.string.internal_resolution_three_quarters, R.string.internal_resolution_half)) {
+            RuntimeOptions.RESOLUTION_LABELS.toList()) {
             resolution = it
-            activity.uiSetGraphicsOption(RuntimeOptions.INTERNAL_RESOLUTION, it.toString())
+            activity.uiSetGraphicsOption(RuntimeOptions.INTERNAL_RESOLUTION, RuntimeOptions.RESOLUTION_VALUES[it])
         }
         SidebarChoice(stringResource(R.string.settings_upscaler), upscaler,
             listOf(R.string.upscaler_off, R.string.upscaler_performance, R.string.upscaler_balanced, R.string.upscaler_quality)) {
