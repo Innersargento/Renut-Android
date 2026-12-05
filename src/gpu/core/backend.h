@@ -14,6 +14,7 @@
 #include "gpu/targets/resolve.h"
 #include "gpu/draw/patches.h"
 #include "gpu/targets/swap.h"
+#include "gpu/targets/upscale.h"
 
 namespace renut::gpu {
 
@@ -198,6 +199,7 @@ class GpuBackend final {
   Resolve resolve{*this};
   Patches patches{*this};
   Swap swap{*this};
+  Upscale upscale{*this};
 };
 
 
@@ -431,10 +433,7 @@ inline Resolved* Draw::FindResolved(uint32_t address) {
         // Something else lives here now; forget every resolve at the address.
         for (auto it = backend.targets.resolved_.begin(); it != backend.targets.resolved_.end();) {
           if (uint32_t(it->first) == address) {
-            backend.targets.RetireSwizzled(it->second);
-            if (it->second.alias) backend.targets.RetireFramebuffers();  // a framebuffer may still name its image
-            backend.targets.RetireTexture(it->second.texture, it->second.descriptor);
-            backend.targets.RetireTexture(it->second.fitted, it->second.fitted_descriptor);
+            backend.targets.RetireResolved(it->second);
             it = backend.targets.resolved_.erase(it);
           } else {
             ++it;

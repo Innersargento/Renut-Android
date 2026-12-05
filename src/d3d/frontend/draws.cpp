@@ -569,4 +569,26 @@ void CapturePhoto(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = 1;
 }
 
+void RecordSceneCamera(uint8_t* base, const uint32_t* job_camera) {
+  constexpr uint32_t kDevicePointer = 0x82FAC7C0;
+  constexpr uint32_t kCurrentView = 0x82FADB80, kCurrentProjection = 0x82FADBC0, kActiveCamera = 0x82FADD20;
+  constexpr uint32_t kSavedProjection = 0x82FADEB0, kSavedView = 0x82FADEF0, kSavedValid = 0x82FADF50;
+  const uint32_t dev = U32(base, kDevicePointer);
+  if (!dev || dev != MainDevice()) return;
+  const bool saved = U32(base, kSavedValid) != 0;
+  const uint32_t view = saved ? kSavedView : kCurrentView, projection = saved ? kSavedProjection : kCurrentProjection;
+  std::lock_guard lock(g_front.mutex);
+  List& list = Current(dev);
+  list.words.push_back(kOpUpscaleScene);
+  list.words.push_back(saved || job_camera ? 1u : 0u);
+  list.words.push_back(U32(base, kActiveCamera));
+  // The floats' bits in host order.
+  if (job_camera) {
+    list.words.insert(list.words.end(), job_camera, job_camera + 32);
+    return;
+  }
+  for (uint32_t i = 0; i < 16; ++i) list.words.push_back(U32(base, view + i * 4));
+  for (uint32_t i = 0; i < 16; ++i) list.words.push_back(U32(base, projection + i * 4));
+}
+
 }  // namespace renut::native_d3d

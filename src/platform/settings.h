@@ -88,6 +88,11 @@ class Settings final : public rex::SettingOwner {
               "Internal resolution of the scene: 0 full, 1 three quarters (960x540), 2 half (640x360) of "
                "the guest's 1280x720. The scene's colour and depth surfaces are drawn smaller, resolved "
                "smaller and shown stretched. Read at start.", rex::Range{0, 2});
+  REX_SETTING(rex::i32, plume_sgsr2, 0,
+              "Snapdragon Game Super Resolution 2 (temporal, camera motion from the depth, gpu/targets/upscale.cpp): "
+               "0 off, 1 quality (the 3D scene drawn at 3/4 of the internal resolution), 2 balanced (2/3), 3 "
+               "performance (1/2), and brought up to the internal resolution; the post-processing and the interface "
+               "are drawn at the internal resolution. Followed while the game runs.", rex::Range{0, 3});
   REX_SETTING(std::string, reflection_resolution, "Game",
               "The water reflections (gpu/targets/targets.cpp): Game draws them at the game's size (a quarter of the "
                "screen, 320x180), Half at half of it, 2x at twice (sharper, four times the pixels), Off not at all "
@@ -188,5 +193,9 @@ class Settings final : public rex::SettingOwner {
 
 // The options of this process.
 Settings& GetSettings();
+
+// The scene is upscaled by SGSR2 (plume_sgsr2 at a preset): read by the game's hooks, which keep the scene in its
+// own surfaces, and by the GPU backend, which sizes and upscales them.
+inline bool SceneUpscaleWanted() { return GetSettings().plume_sgsr2.Get() > 0; }
 
 }  // namespace renut

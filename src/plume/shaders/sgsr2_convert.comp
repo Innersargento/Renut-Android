@@ -1,0 +1,98 @@
+#version 450
+// Snapdragon Game Super Resolution 2, the first of its two compute passes ("convert"), adapted from
+// sgsr/v2/include/glsl_2_pass_cs/sgsr2_convert.comp of github.com/SnapdragonStudios/snapdragon-gsr:
+//
+//   Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+//   SPDX-License-Identifier: BSD-3-Clause (thirdparty notice in docs/licenses/snapdragon-gsr.txt)
+//
+// What differs from the original, for this game (gpu/targets/upscale.cpp):
+// - The game draws no motion vectors: the motion is always the camera's, reprojected from the depth.
+// - The depth comes from the scene's depth resolve (RG32F, depth in x) and is reversed (1 near, 0 far: the
+//   game's viewport maps z to 1 - z); it is turned back to 0 near, 1 far as it is read, so the rest is the
+//   original's.
+// - The guest's clip space has y up and the image's rows go down (REQUEST_NDC_Y_UP of the original).
+// - The parameters are push constants, the bindings are one set of four.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform highp sampler2D InputColor;
+layout(set = 0, binding = 1) uniform highp sampler2D InputDepth;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly mediump image2D MotionDepthClipAlphaBuffer;
+layout(set = 0, binding = 3, r32ui) uniform writeonly highp uimage2D YCoCgColor;
+
+layout(push_constant) uniform Params {
+  vec4 clipToPrevClip[4];  // rows of inverse(current view-projection) * previous view-projection
+  vec4 sizes;              // render width, height, display width, height
+  vec4 jitterExposure;     // jitter x, y (render pixels), pre-exposure, horizontal FOV factor
+  vec4 misc;               // minimum lerp contribution, reset, same camera, unused
+} params;
+
+void main() {
+  const uvec2 renderSize = uvec2(params.sizes.xy);
+  if (any(greaterThanEqual(gl_GlobalInvocationID.xy, renderSize))) return;
+  const float Exposure_co_rcp = params.jitterExposure.z;
+  const vec2 ViewportSizeInverse = 1.0 / params.sizes.xy;
+  const uvec2 InputPos = gl_GlobalInvocationID.xy;
+
+  const vec2 ViewportUV = (vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) * ViewportSizeInverse;
+
+  // The nearest depth of the 3x3 block (derived from ffx_fsr2_reconstruct_dilated_velocity_and_previous_depth.h).
+  // The depth texture can be larger than the scene drawn in its top-left corner: its own texels are the scene's
+  // pixels, so its coordinates are in its own size, not the scene's.
+  const vec2 DepthSizeInverse = 1.0 / vec2(textureSize(InputDepth, 0));
+  const vec2 gatherCoord = vec2(gl_GlobalInvocationID.xy) * DepthSizeInverse;
+  const vec4 topleft = vec4(1.0) - textureGather(InputDepth, gatherCoord, 0);
+  const vec2 v10 = vec2(DepthSizeInverse.x * 2.0, 0.0);
+  const vec4 topRight = vec4(1.0) - textureGather(InputDepth, gatherCoord + v10, 0);
+  const vec2 v12 = vec2(0.0, DepthSizeInverse.y * 2.0);
+  const vec4 bottomLeft = vec4(1.0) - textureGather(InputDepth, gatherCoord + v12, 0);
+  const vec2 v14 = vec2(DepthSizeInverse.x * 2.0, DepthSizeInverse.y * 2.0);
+  const vec4 bottomRight = vec4(1.0) - textureGather(InputDepth, gatherCoord + v14, 0);
+  const float maxC = min(min(min(topleft.y, topRight.x), bottomLeft.z), bottomRight.w);
+  const float topleft4 = min(min(min(topleft.y, topleft.x), topleft.z), topleft.w);
+  const float topLeftMax9 = min(bottomLeft.w, min(min(maxC, topleft4), topRight.w));
+
+  float depthclip = 0.0;
+  if (maxC < 1.0 - 1.0e-05) {
+    const float topRight4 = min(min(min(topRight.y, topRight.x), topRight.z), topRight.w);
+    const float bottomLeft4 = min(min(min(bottomLeft.y, bottomLeft.x), bottomLeft.z), bottomLeft.w);
+    const float bottomRight4 = min(min(min(bottomRight.y, bottomRight.x), bottomRight.z), bottomRight.w);
+
+    float Wdepth = 0.0;
+    const float Ksep = 1.37e-05;
+    const float Kfov = params.jitterExposure.w;
+    const float diagonal_length = length(params.sizes.xy);
+    const float Ksep_Kfov_diagonal = Ksep * Kfov * diagonal_length;
+
+    const float Depthsep = Ksep_Kfov_diagonal * (1.0 - maxC);
+    const float EPSILON = 1.19e-07;
+    Wdepth += clamp(Depthsep / (abs(maxC - topleft4) + EPSILON), 0.0, 1.0);
+    Wdepth += clamp(Depthsep / (abs(maxC - topRight4) + EPSILON), 0.0, 1.0);
+    Wdepth += clamp(Depthsep / (abs(maxC - bottomLeft4) + EPSILON), 0.0, 1.0);
+    Wdepth += clamp(Depthsep / (abs(maxC - bottomRight4) + EPSILON), 0.0, 1.0);
+    depthclip = clamp(1.0 - Wdepth * 0.25, 0.0, 1.0);
+  }
+
+  // The camera's motion, from the nearest depth (the clip space has y up).
+  const vec2 ScreenPos = vec2(2.0 * ViewportUV.x - 1.0, 1.0 - 2.0 * ViewportUV.y);
+  const vec3 Position = vec3(ScreenPos, topLeftMax9);
+  const vec4 PreClip = params.clipToPrevClip[3] + ((params.clipToPrevClip[2] * Position.z) +
+                       ((params.clipToPrevClip[1] * ScreenPos.y) + (params.clipToPrevClip[0] * ScreenPos.x)));
+  const vec2 PreScreen = PreClip.xy / PreClip.w;
+  const vec2 motion = Position.xy - PreScreen;
+
+  // The colour in YCoCg, after a reversible tone map.
+  vec3 Colorrgb = texelFetch(InputColor, ivec2(InputPos), 0).xyz;
+  const float ColorMax = max(max(Colorrgb.x, Colorrgb.y), Colorrgb.z) + Exposure_co_rcp;
+  Colorrgb /= vec3(ColorMax);
+
+  vec3 Colorycocg;
+  Colorycocg.x = 0.25 * (Colorrgb.x + 2.0 * Colorrgb.y + Colorrgb.z);
+  Colorycocg.y = clamp(0.5 * Colorrgb.x + 0.5 - 0.5 * Colorrgb.z, 0.0, 1.0);
+  Colorycocg.z = clamp(Colorycocg.x + Colorycocg.y - Colorrgb.x, 0.0, 1.0);
+
+  const uint x11 = uint(Colorycocg.x * 2047.5);
+  const uint y11 = uint(Colorycocg.y * 2047.5);
+  const uint z10 = uint(Colorycocg.z * 1023.5);
+  imageStore(YCoCgColor, ivec2(gl_GlobalInvocationID.xy), uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
+  imageStore(MotionDepthClipAlphaBuffer, ivec2(gl_GlobalInvocationID.xy), vec4(motion, depthclip, ColorMax));
+}

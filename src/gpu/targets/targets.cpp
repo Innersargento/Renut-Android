@@ -85,10 +85,7 @@ void Targets::EvictIdleTextures() {
   for (auto it = resolved_.begin(); it != resolved_.end();) {
     Resolved& r = it->second;
     if (!idle(r.written_frame, limit_resolved) || !idle(r.checked_frame, limit_resolved)) { ++it; continue; }
-    RetireSwizzled(r);
-    if (r.alias) RetireFramebuffers();
-    RetireTexture(r.texture, r.descriptor);
-    RetireTexture(r.fitted, r.fitted_descriptor);
+    RetireResolved(r);
     it = resolved_.erase(it);
     InvalidateResolvedLookups();
     ++evicted;
@@ -121,6 +118,7 @@ void Targets::BeginFrame() {
                                       std::chrono::steady_clock::now() - wait_start)
                                       .count());
   backend.patches.ReleaseDepthResolveSlot(backend.slot_);
+  backend.upscale.ReleaseSlot(backend.slot_);
   backend.streams.ApplyWritebacks(backend.slot_);
   // The draw texture sets of the frame that last held the slot (DrawTextureSet), and the writes below
   // change what heap indices hold.
@@ -374,24 +372,29 @@ Target* Targets::SurfaceTarget(uint32_t slot) {
   const bool no_stencil = depth && format == 0 && std::min(width, height) >= 512 && !stencil_keys_.count(key);
   // The dynamic shadow maps are the only D24S8 depth surfaces (the scene's is
   // D24FS8) of this size: drawn at the shadow quality's fraction of it.
-  uint32_t scale = 4;
+  uint32_t scale = kScaleFull;
   // The water reflection: the game makes its colour and depth 320x180 (180 rows padded to 192), 4x
   // multisampled, the only multisampled surfaces of a quarter of the screen or less (the scene's are the
   // screen's; the bloom and depth of field buffers of that size are single-sampled). Ported from reNut PC
   // (gpu/render/graphics_options.cpp, IsReflection).
   const bool reflection = ((s.surface_info >> 16) & 3) != 0 && width * 4 <= widescreen::ScreenWidth() + 127 &&
                           height <= 192;
-  if (depth && format == 0 && shadow_scale_ != 4 && std::min(width, height) >= 640) {
+  if (depth && format == 0 && shadow_scale_ != kScaleFull && std::min(width, height) >= 640) {
     scale = shadow_scale_;
   } else if (reflection) {
     scale = reflection_scale_;
-  } else if (internal_scale_ != 4 && widescreen::IsScreenWidth(width) && height >= 704 && height <= 736) {
-    // The scene's colour and depth: the internal resolution option.
-    scale = internal_scale_;
+  } else if ((internal_scale_ != kScaleFull || target_scale_ != kScaleFull) && widescreen::IsScreenWidth(width) &&
+             height >= 704 && height <= 736) {
+    // The screen's surfaces: at the internal resolution option. Upscaled, the MSAA pair the scene is drawn into
+    // (the game is in MSAA mode 1 or more then; with renut_msaa off the host gives it one sample) at the preset's
+    // fraction of it; the post-processing pair at it.
+    const bool scene_pair = !upscale_ || ((s.surface_info >> 16) & 3) != 0;
+    scale = scene_pair ? internal_scale_ : target_scale_;
+    target.upscale_scene = upscale_ && scene_pair;
   }
-  if (scale != 4) {
-    width = std::max((width * scale + 3) / 4, 16u);
-    height = std::max((height * scale + 3) / 4, 16u);
+  if (scale != kScaleFull) {
+    width = std::max((width * scale + kScaleFull - 1) / kScaleFull, 16u);
+    height = std::max((height * scale + kScaleFull - 1) / kScaleFull, 16u);
   }
   const RenderFormat rf = depth ? (no_stencil ? RenderFormat::D32_FLOAT : RenderFormat::D32_FLOAT_S8_UINT)
                                 : ColorFormat(xenos::ColorRenderTargetFormat(format));
@@ -532,18 +535,45 @@ void Targets::EvictSurfaceTargets() {
 // The internal resolution, the shadow map size and the MSAA option are cvars the menu changes while the game
 // runs: when one differs from what the targets were made with, every surface target goes and is made again
 // the next time it is drawn to (the game redraws its surfaces every frame).
+uint32_t Targets::ShadowScaleOption() {
+  return kScaleFull - kScaleFull / 4 * uint32_t(std::clamp(renut::GetSettings().plume_shadow_quality.Get(), 0, 2));
+}
+
+uint32_t Targets::TargetScaleOption() {
+  return kScaleFull - kScaleFull / 4 * uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
+}
+
+uint32_t Targets::SceneScaleOption() {
+  // The upscaler's presets are fractions of the target: quality 3/4, balanced 2/3, performance 1/2.
+  const uint32_t target = TargetScaleOption();
+  switch (std::clamp(renut::GetSettings().plume_sgsr2.Get(), 0, 3)) {
+    case 1: return target * 3 / 4;
+    case 2: return target * 2 / 3;
+    case 3: return target / 2;
+    default: return target;
+  }
+}
+
 void Targets::RefreshQuality() {
-  const uint32_t shadow = 4 - uint32_t(std::clamp(renut::GetSettings().plume_shadow_quality.Get(), 0, 2));
-  const uint32_t internal = 4 - uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
+  const uint32_t shadow = ShadowScaleOption();
+  const uint32_t target_scale = TargetScaleOption();
+  const uint32_t internal = SceneScaleOption();
   const int32_t msaa = std::clamp(renut::GetSettings().msaa.Get(), 0, 2);
   const uint32_t samples = msaa == 1 ? 2u : msaa == 2 ? 4u : 1u;
   const bool reflection_changed = ReadReflectionOption();
-  if (shadow == shadow_scale_ && internal == internal_scale_ && samples == msaa_samples_ && !reflection_changed) return;
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume quality changed: shadow maps {}/4, scene {}/4, reflections {}/4, up to {}x samples; surface targets rebuilt",
-              shadow, internal, reflection_scale_, samples);
+  const bool upscale = renut::SceneUpscaleWanted();
+  if (shadow == shadow_scale_ && target_scale == target_scale_ && internal == internal_scale_ && samples == msaa_samples_ && upscale == upscale_ &&
+      !reflection_changed) {
+    return;
+  }
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume quality changed (/{}): shadow maps {}, picture {}, scene {}{}, reflections {}, up to {}x samples; surface targets rebuilt",
+              kScaleFull, shadow, target_scale, internal, upscale ? " upscaled by SGSR2" : "", reflection_scale_, samples);
   shadow_scale_ = shadow;
+  target_scale_ = target_scale;
   internal_scale_ = internal;
   msaa_samples_ = samples;
+  upscale_ = upscale;
+  backend.upscale.Reset();
   bool dropped = false;
   for (auto it = targets_.begin(); it != targets_.end();) {
     if (it->first & kSurfaceTargetKey) {
@@ -565,7 +595,7 @@ void Targets::RefreshQuality() {
 
 bool Targets::ReadReflectionOption() {
   const std::string option = renut::GetSettings().reflection_resolution.Get();
-  const uint32_t scale = option == "Half" ? 2u : option == "2x" ? 8u : 4u;
+  const uint32_t scale = option == "Half" ? kScaleFull / 2 : option == "2x" ? kScaleFull * 2 : kScaleFull;
   reflection_off_ = option == "Off";
   if (scale == reflection_scale_) return false;
   reflection_scale_ = scale;
@@ -652,32 +682,69 @@ void Targets::SetFramebuffer(RenderFramebuffer* framebuffer) {
 }
 
 Resolved& Targets::GetResolved(uint32_t address, RenderFormat format, uint32_t width,
-                                             uint32_t height, uint32_t scale) {
+                                             uint32_t height, uint32_t scale, bool storage) {
   InvalidateResolvedAddress(address);
   Resolved& resolved = resolved_[ResolvedKey(address, format)];
+  // A depth resolve with its stencil is written by a compute pass (Resolve::ResolveDepthStencil).
+  storage = storage || format == RenderFormat::R32G32_FLOAT;
   // A texture last filled at another scale (the internal resolution or the shadow quality changed since) holds
   // pixels of another size: it is not kept for being big enough, or the new picture would sit in its corner. It
   // is made again at this resolve's size.
-  const bool same = resolved.texture && resolved.format == format && resolved.scale == scale;
+  const bool same = resolved.texture && resolved.format == format && resolved.scale == scale &&
+                    (resolved.storage || !storage);
   if (same && resolved.width >= width && resolved.height >= height) {
     return resolved;
   }
+  RetireSwizzled(resolved);
+  // An image of the format at another scale: the spare one may be what this resolve wants (see Resolved::Spare);
+  // otherwise the current one becomes the spare, and the old spare goes. (Not a depth map's own image: AliasDepthResolve.)
+  if (resolved.texture && !resolved.alias && resolved.format == format && resolved.scale != scale) {
+    Resolved::Spare& spare = resolved.spare;
+    if (spare.texture && spare.scale == scale && spare.width >= width && spare.height >= height &&
+        (spare.storage || !storage)) {
+      std::swap(resolved.texture, spare.texture);
+      std::swap(resolved.width, spare.width);
+      std::swap(resolved.height, spare.height);
+      std::swap(resolved.descriptor, spare.descriptor);
+      std::swap(resolved.scale, spare.scale);
+      std::swap(resolved.layout, spare.layout);
+      std::swap(resolved.storage, spare.storage);
+      resolved.fitted_generation = UINT64_MAX;
+      return resolved;
+    }
+    RetireTexture(spare.texture, spare.descriptor);
+    spare.texture = std::move(resolved.texture);
+    spare.width = resolved.width;
+    spare.height = resolved.height;
+    spare.descriptor = resolved.descriptor;
+    spare.scale = resolved.scale;
+    spare.layout = resolved.layout;
+    spare.storage = resolved.storage;
+    resolved.descriptor = 0;
+  }
   uint32_t w = std::max(width, same ? resolved.width : 0u);
   uint32_t h = std::max(height, same ? resolved.height : 0u);
-  RetireSwizzled(resolved);
   RetireTexture(resolved.texture, resolved.descriptor);
-  // A depth resolve with its stencil is written by a compute pass (Resolve::ResolveDepthStencil).
   resolved.texture = backend.device_->createTexture(RenderTextureDesc::Texture2D(
-      w, h, 1, format, format == RenderFormat::R32G32_FLOAT ? RenderTextureFlag::STORAGE : RenderTextureFlag::NONE));
+      w, h, 1, format, storage ? RenderTextureFlag::STORAGE : RenderTextureFlag::NONE));
   resolved.format = format;
   resolved.width = w;
   resolved.height = h;
   resolved.layout = RenderTextureLayout::UNKNOWN;
   resolved.descriptor = AllocateTextureDescriptor();
   resolved.scale = scale;
+  resolved.storage = storage;
   // (the fitted copy is of the old image: FittedResolved makes it again when the size asked of it changes, and
   // copies again at the next generation)
   return resolved;
+}
+
+void Targets::RetireResolved(Resolved& r) {
+  RetireSwizzled(r);
+  if (r.alias) RetireFramebuffers();  // a framebuffer may still name its image
+  RetireTexture(r.texture, r.descriptor);
+  RetireTexture(r.fitted, r.fitted_descriptor);
+  RetireTexture(r.spare.texture, r.spare.descriptor);
 }
 
 // A shadow map's resolve without its copy. CopyDepth stages the depth through a

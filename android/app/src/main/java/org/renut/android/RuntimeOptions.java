@@ -114,6 +114,15 @@ final class RuntimeOptions {
     static final String SHADOW_QUALITY = "renut_plume_shadow_quality";
     /** 0 full, 1 three quarters, 2 half: the resolution the scene is drawn at (gpu). */
     static final String INTERNAL_RESOLUTION = "renut_plume_internal_resolution";
+    /** SGSR2 on the scene (gpu/targets/upscale.cpp): 0 off, 1 quality, 2 balanced, 3 performance; followed live. */
+    static final String UPSCALER = "renut_plume_sgsr2";
+    /** The values of the upscaler's choices, in the order they are shown: off, performance, balanced, quality. */
+    static final String[] UPSCALER_VALUES = {"0", "3", "2", "1"};
+    /** The position of a saved upscaler value among the choices (off when unknown). */
+    static int upscalerIndex(String value) {
+        int index = java.util.Arrays.asList(UPSCALER_VALUES).indexOf(value);
+        return index < 0 ? 0 : index;
+    }
     /** The shape the game renders at: 16:9 (its own), a wider ratio, or "device" (the surface's); read at start. */
     static final String ASPECT_RATIO = "renut_aspect_ratio";
     static final String[] ASPECT_RATIOS = {"16:9", "18:9", "19.5:9", "20:9", "21:9", "device"};
@@ -276,6 +285,7 @@ final class RuntimeOptions {
         if (!(fps || key.equals(GAME_LANGUAGE) && GameLanguage.fromId(value) != null
             || BOOLEANS.contains(key) && (value.equals("true") || value.equals("false"))
             || key.equals("log_level") && LEVELS.contains(value)
+            || key.equals(UPSCALER) && java.util.Arrays.asList(UPSCALER_VALUES).contains(value)
             || key.equals(ANISO) && java.util.Arrays.stream(ANISO_VALUES).anyMatch(v -> Integer.toString(v).equals(value))
             || (key.equals(TEXTURE_QUALITY) || key.equals(SHADOW_QUALITY) || key.equals(INTERNAL_RESOLUTION)
                 || key.equals(MSAA))

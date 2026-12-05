@@ -4,6 +4,10 @@
 
 namespace renut::gpu {
 
+// The unit of Target::scale and Resolved::scale: a surface drawn at the guest's size has this scale. Forty-eighths,
+// so that the internal resolution (1, 3/4, 1/2) times the upscaler's presets (3/4, 2/3, 1/2) is a whole number
+// (9/16 is 27, 1/3 is 16, 1/4 is 12).
+constexpr uint32_t kScaleFull = 48;
 
 struct Target {
   std::unique_ptr<RenderTexture> texture;
@@ -20,17 +24,19 @@ struct Target {
   // Draws and clears that picked this target as an attachment (Targets::GetFramebuffer): a resolve whose
   // source has the same count as at the last resolve into the same texture copies the same pixels again.
   uint64_t writes = 0;
-  // Quarters of the guest's resolution the host draws it at: 4 is the guest's
-  // size, less is a shadow map under the shadow quality option (width and
-  // height are host pixels; the guest's viewport, scissor, clears and resolve
-  // rectangles are scaled by this).
-  uint32_t scale = 4;
+  // Forty-eighths of the guest's resolution the host draws it at (kScaleFull): the guest's size, less under the
+  // shadow quality, the internal resolution or the upscaler, more for the 2x reflection (width and height are
+  // host pixels; the guest's viewport, scissor, clears and resolve rectangles are scaled by this).
+  uint32_t scale = kScaleFull;
   // Samples per pixel of the image (the MSAA type of the surface the game made, within renut_msaa and what the device
   // draws): its colour is resolved by resolveTextureRegion and its depth by depth_resolve_ms.comp, never copied.
   uint32_t samples = 1;
   // The water reflection's colour or depth (Targets::IsReflection): drawn at the reflection option's scale, and
   // its draws dropped while the option is Off.
   bool reflection = false;
+  // The scene's colour or depth drawn smaller for the upscaler (Targets::upscale_): its draws are jittered, its
+  // final resolve goes through Upscale.
+  bool upscale_scene = false;
   // A depth resolve took this target's image for its texture (AliasDepthResolve):
   // the key of the resolve holding it and the image itself, so a draw that uses
   // the surface again without clearing all of it gets the contents copied back.
@@ -50,10 +56,10 @@ struct Target {
 
 // A guest pixel coordinate in a target's host pixels, rounded down or up.
 inline uint32_t HostFloor(const Target* target, uint32_t value) {
-  return target ? uint32_t(uint64_t(value) * target->scale / 4) : value;
+  return target ? uint32_t(uint64_t(value) * target->scale / kScaleFull) : value;
 }
 inline uint32_t HostCeil(const Target* target, uint32_t value) {
-  return target ? uint32_t((uint64_t(value) * target->scale + 3) / 4) : value;
+  return target ? uint32_t((uint64_t(value) * target->scale + kScaleFull - 1) / kScaleFull) : value;
 }
 
 // Keys of the render targets: one per surface (see SurfaceTarget).
@@ -113,9 +119,9 @@ struct Resolved {
   // A draw has fetched this resolve (or it was presented). One that nothing ever samples is a
   // copy the CPU reads, like Photo Mode's picture used to be (see NativePhoto).
   bool sampled = false;
-  // Quarters of the guest's resolution it was resolved at (Target::scale of
+  // Forty-eighths of the guest's resolution it was resolved at (Target::scale of
   // the surface it came from): width and height are host pixels.
-  uint32_t scale = 4;
+  uint32_t scale = kScaleFull;
   // `texture` is a depth target's own image, not a copy of it: a depth map
   // resolved whole is sampled in place (AliasDepthResolve). `format` is then the
   // depth format, and the views and the fitted copy are made accordingly.
@@ -140,6 +146,18 @@ struct Resolved {
   uint32_t unread_streak = 0;
   bool copy_skipped = false;
   bool never_skip = false;
+  // Made with RenderTextureFlag::STORAGE (written by a compute pass: the depth resolve, the upscaler's output).
+  bool storage = false;
+  // The image of the other scale, for an address resolved at two (GetResolved): the scene's colour, which the
+  // game resolves into one texture from the scene drawn smaller for the upscaler and, upscaled or from the
+  // post-processing surface, at the screen's size, several times a frame. The two images trade places instead
+  // of one being made again at every change.
+  struct Spare {
+    std::unique_ptr<RenderTexture> texture;
+    uint32_t width = 0, height = 0, descriptor = 0, scale = kScaleFull;
+    RenderTextureLayout layout = RenderTextureLayout::UNKNOWN;
+    bool storage = false;
+  } spare;
 };
 
 struct GuestTexture {

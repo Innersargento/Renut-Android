@@ -39,14 +39,26 @@ struct Targets {
   // and are not copied.
   uint64_t object_resolves_ = 0, volume_resolves_ = 0;
   uint64_t surface_missing_ = 0;
-  // Quarters of the guest's resolution the dynamic shadow maps (depth D24S8
-  // surfaces of 640 px and more) are drawn at: 4, 3 or 2.
-  uint32_t shadow_scale_ = 4;
-  // The same for the scene's own 1280x720 colour and depth surfaces.
-  uint32_t internal_scale_ = 4;
-  // The same for the water reflection's surfaces (renut_reflection_resolution): 2 Half, 4 Game, 8 2x; and
-  // whether its draws are dropped (Off, drawn at 4).
-  uint32_t reflection_scale_ = 4;
+  // The scale (kScaleFull ths) the dynamic shadow maps (depth D24S8 surfaces of 640 px and more) are drawn at:
+  // full, 3/4 or 1/2.
+  uint32_t shadow_scale_ = kScaleFull;
+  // The resolution the picture is made at: the internal resolution option (full, 3/4, 1/2). The screen's surfaces
+  // are drawn at it, and the present stretches the result.
+  uint32_t target_scale_ = kScaleFull;
+  // The scene's own colour and depth surfaces: the target, or, with the upscaler, its preset's fraction of the
+  // target (quality 3/4, balanced 2/3, performance 1/2).
+  uint32_t internal_scale_ = kScaleFull;
+  // renut_plume_sgsr2 on (renut::SceneUpscaleWanted): internal_scale_ is then the scale of the scene's MSAA pair
+  // only (the game is kept in MSAA mode 1 or more), the post-processing pair is drawn at target_scale_, and
+  // Upscale brings the scene up to it when it is resolved.
+  bool upscale_ = false;
+  // The options' scales, from the cvars.
+  static uint32_t ShadowScaleOption();
+  static uint32_t TargetScaleOption();
+  static uint32_t SceneScaleOption();
+  // The same for the water reflection's surfaces (renut_reflection_resolution): half, the game's or twice it;
+  // and whether its draws are dropped (Off, drawn at the game's).
+  uint32_t reflection_scale_ = kScaleFull;
   bool reflection_off_ = false;
   // Reads renut_reflection_resolution into the two fields above; true when the scale changed.
   bool ReadReflectionOption();
@@ -62,7 +74,11 @@ struct Targets {
                                     Target* depth);
   void SetFramebuffer(RenderFramebuffer* framebuffer);
   uint32_t FittedResolved(Resolved& resolved, uint32_t width, uint32_t height);
-  Resolved& GetResolved(uint32_t address, RenderFormat format, uint32_t width, uint32_t height, uint32_t scale);
+  // `storage`: the image is written by a compute pass (an R32G32_FLOAT one always is).
+  Resolved& GetResolved(uint32_t address, RenderFormat format, uint32_t width, uint32_t height, uint32_t scale,
+                        bool storage = false);
+  // Its images and descriptors to the frame slot's retired lists (before a Resolved is erased).
+  void RetireResolved(Resolved& r);
   // A depth map resolved whole into a texture object, without the copy: the
   // surface's image becomes the resolved texture and the surface takes another
   // (files/plume-depthalias, default on). nullptr when no image was available.

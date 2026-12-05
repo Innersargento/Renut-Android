@@ -109,9 +109,15 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
     Resolved* chosen = nullptr;
     Resolved* aliased = nullptr;
     uint32_t dest_x = 0, dest_y = 0;
+    // The scene's colour at its end, drawn smaller for the upscaler: the texture is made at the internal
+    // resolution's size and filled by Upscale::Run (upscale.cpp). The size it shows, in host pixels.
+    bool upscaled = false;
+    uint32_t display_w = 0, display_h = 0;
+    if (copying_depth) backend.upscale.NoteDepthResolve(*source, surfaces.object_base, dest_format);
     {
       const int32_t scale = int32_t(source->scale);
-      int32_t ox = int32_t(sx) + surfaces.dest_dx * scale / 4, oy = int32_t(sy) + surfaces.dest_dy * scale / 4;
+      int32_t ox = int32_t(sx) + surfaces.dest_dx * scale / int32_t(kScaleFull);
+      int32_t oy = int32_t(sy) + surfaces.dest_dy * scale / int32_t(kScaleFull);
       if (ox < 0) {
         const uint32_t cut = std::min(w, uint32_t(-ox));
         sx += cut, w -= cut, ox = 0;
@@ -131,6 +137,17 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
           w == source->width && h == source->height && object_w == w && object_h == h) {
         aliased = backend.targets.AliasDepthResolve(*source, surfaces.object_base);
         chosen = aliased;
+      }
+      upscaled = !chosen && backend.upscale.Wants(*source, copying_depth) && sx == 0 && sy == 0 && ox == 0 && oy == 0;
+      if (upscaled) {
+        // The picture's size: the internal resolution option's (the upscaler's target), in host pixels.
+        const uint32_t target_scale = backend.targets.target_scale_;
+        auto at_target = [&](uint32_t guest) { return (guest * target_scale + kScaleFull - 1) / kScaleFull; };
+        display_w = at_target(surfaces.width);
+        display_h = at_target(surfaces.height);
+        chosen = &backend.targets.GetResolved(surfaces.object_base, dest_format,
+                                              at_target(std::max(surfaces.object_width, 1u)),
+                                              at_target(std::max(surfaces.object_height, 1u)), target_scale, true);
       }
       if (!chosen) chosen = &backend.targets.GetResolved(surfaces.object_base, dest_format, object_w, object_h, source->scale);
       dest_x = uint32_t(ox);
@@ -160,7 +177,7 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
     // A texture no draw has read in its last 120 resolves gets no copy until a draw reads it; then its address
     // copies again for the rest of the session (FindResolved, never_skip_).
     dest.unread_streak = unread ? dest.unread_streak + 1 : 0;
-    const bool skip_copy = !aliased && !dest.never_skip && dest.unread_streak >= 120 &&
+    const bool skip_copy = !aliased && !upscaled && !dest.never_skip && dest.unread_streak >= 120 &&
                            !never_skip_.count(surfaces.object_base);
     dest.copy_skipped = skip_copy;
     // What became of the copy this one replaces (see Resolved::last_copy).
@@ -171,7 +188,7 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
     }
     dest.sampled = false;
     ++dest.generation;
-    dest.scale = source->scale;
+    dest.scale = upscaled ? backend.targets.target_scale_ : source->scale;
     dest.depth = copying_depth;
     dest.written = ++resolve_serial_;
     backend.targets.InvalidateResolvedAddress(surfaces.object_base);
@@ -216,7 +233,13 @@ bool Resolve::ExecuteResolve(const ResolveCopy& copy, const ResolveSurfaces& sur
       } else if (multisampled) {
         ++backend.stats_.msaa_depth_resolves;
       }
+    } else if (dest.texture && w && h && upscaled && backend.upscale.Run(*source, w, h, dest, display_w, display_h)) {
+      ++backend.stats_.resolves_color;
+      backend.stats_.resolve_px_color += uint64_t(w) * h;
     } else if (dest.texture && w && h) {
+      // (An upscale that could not run: the copy at the scene's size in the corner of the larger texture, which
+      // the fetches then take through FittedResolved.)
+      if (upscaled) dest.scale = source->scale;
       ++backend.stats_.resolves_color;
       backend.stats_.resolve_px_color += uint64_t(w) * h;
       backend.targets.Transition(source->texture.get(), source->layout, RenderTextureLayout::COPY_SOURCE);
@@ -358,14 +381,14 @@ void Resolve::NativePhoto(const uint32_t* w) {
     if (exp == 31) v = 1.f;
     return uint8_t(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f);
   };
-  const uint32_t guest_w = std::min(width, uint32_t(uint64_t(host_w) * 4 / scale));
-  const uint32_t guest_h = std::min(height, uint32_t(uint64_t(host_h) * 4 / scale));
+  const uint32_t guest_w = std::min(width, uint32_t(uint64_t(host_w) * kScaleFull / scale));
+  const uint32_t guest_h = std::min(height, uint32_t(uint64_t(host_h) * kScaleFull / scale));
   for (uint32_t gy = 0; gy < guest_h; ++gy) {
-    const uint32_t y = std::min(uint32_t(uint64_t(gy) * scale / 4), host_h - 1);
+    const uint32_t y = std::min(uint32_t(uint64_t(gy) * scale / kScaleFull), host_h - 1);
     const uint8_t* src = pixels + size_t(y) * row_texels * texel;
     uint8_t* out = guest + size_t(gy) * pitch;
     for (uint32_t gx = 0; gx < guest_w; ++gx) {
-      const uint32_t x = std::min(uint32_t(uint64_t(gx) * scale / 4), host_w - 1);
+      const uint32_t x = std::min(uint32_t(uint64_t(gx) * scale / kScaleFull), host_w - 1);
       uint8_t r, g, b;
       if (rgba8) {
         r = src[x * 4], g = src[x * 4 + 1], b = src[x * 4 + 2];
@@ -588,6 +611,7 @@ void Resolve::FlushImagesForNextFrame() {
   for (auto& [key, r] : backend.targets.resolved_) {
     if (r.texture) backend.targets.Transition(r.texture.get(), r.layout, RenderTextureLayout::SHADER_READ);
     if (r.fitted) backend.targets.Transition(r.fitted.get(), r.fitted_layout, RenderTextureLayout::SHADER_READ);
+    if (r.spare.texture) backend.targets.Transition(r.spare.texture.get(), r.spare.layout, RenderTextureLayout::SHADER_READ);
   }
 }
 

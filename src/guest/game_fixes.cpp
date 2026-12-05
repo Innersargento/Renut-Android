@@ -48,8 +48,14 @@ constexpr uint32_t kSceneMsaaMode = 0x82F9EC18;
 // pair the post-processing draws into.
 constexpr uint32_t kSceneColorMsaa = 0x82F9EB38, kSceneDepthMsaa = 0x82F9EB44;
 
-// The mode is the player's choice, whatever the game's own setting holds (its default is 2x).
-uint32_t WantedMsaaMode() { return uint32_t(std::clamp(renut::GetSettings().msaa.Get(), 0, 2)); }
+// The mode is the player's choice, whatever the game's own setting holds (its default is 2x). With the scene
+// upscaled it is at least 1: only then does the game draw the scene into its MSAA pair (0x82F9EB38 / EB44) and the
+// post-processing into the single-sample pair (EB40 / EB48), which the host then makes at two sizes. In mode 0
+// both go into EB40. The samples are the host's (renut_msaa): with the option off the pair has one sample.
+uint32_t WantedMsaaMode() {
+  const uint32_t mode = uint32_t(std::clamp(renut::GetSettings().msaa.Get(), 0, 2));
+  return renut::SceneUpscaleWanted() ? std::max(mode, 1u) : mode;
+}
 
 // The mode the game is in: what the hooks below go by. The option changes on another thread at any moment; the
 // game's word only in ApplySceneMsaa, together with the surfaces.
@@ -506,6 +512,28 @@ REX_HOOK_RAW(sub_823ED260) {
   __imp__sub_823ED260(ctx, base);
 }
 
+// The main view's camera as its jobs draw with it (the scene block: +64 view, +128 whole-screen projection), taken
+// from the view-0 job (sub_823B18C8 below) for the upscaler at the scene's end. The saved camera at 0x82FADEB0 lags
+// the jobs' by a frame now and then, and the upscaler's motion with it.
+namespace {
+std::mutex g_scene_camera_mutex;
+uint32_t g_scene_camera[32] = {};
+bool g_scene_camera_fresh = false;
+void CaptureSceneCamera(uint8_t* base, uint32_t block) {
+  std::lock_guard lock(g_scene_camera_mutex);
+  for (uint32_t i = 0; i < 32; ++i) g_scene_camera[i] = GuestWord(base, block + 64 + i * 4);
+  g_scene_camera_fresh = true;
+}
+// The camera of the scene that ends, when a main view job ran since the last end.
+bool TakeSceneCamera(uint32_t (&out)[32]) {
+  std::lock_guard lock(g_scene_camera_mutex);
+  if (!g_scene_camera_fresh) return false;
+  std::memcpy(out, g_scene_camera, sizeof(out));
+  g_scene_camera_fresh = false;
+  return true;
+}
+}  // namespace
+
 // The scene's end @ 0x8227A9F0 (IDB sub_8227D5F0). With a tile count above 1 it resolves the scene, ends the tiling and then puts the
 // game's own pair back with SetRenderTarget / SetDepthStencilSurface (0x82F9EB40 / EB48, the single-sample pair the bloom
 // composite and the interface are drawn into, and the picture that is shown comes from). With one tile it only resolves, and
@@ -517,6 +545,12 @@ extern "C" void sub_8227AF40(PPCContext& __restrict, uint8_t*);  // D3DDevice_Se
 constexpr uint32_t kPostColor = 0x82F9EB40, kPostDepth = 0x82F9EB48, kDevicePointer = 0x82FAC7C0;
 REX_HOOK_RAW(sub_8227A9F0) {
   const uint32_t sp = ctx.r1.u32;
+  // The camera of the scene this resolves, for the upscaler (its depth and colour resolves follow).
+  if (SceneMsaaMode(base) && renut::SceneUpscaleWanted()) {
+    uint32_t camera[32];
+    const bool from_job = TakeSceneCamera(camera);
+    renut::native_d3d::RecordSceneCamera(base, from_job ? camera : nullptr);
+  }
   __imp__sub_8227A9F0(ctx, base);
   if (!SceneMsaaMode(base)) return;
   const uint32_t device = GuestWord(base, kDevicePointer);
@@ -585,6 +619,7 @@ REX_HOOK_RAW(sub_823B18C8) {
     const uint32_t scene = GuestWord(base, ctx.r3.u32 + 40);
     const uint32_t split_flag = scene ? GuestWord(base, scene + 44) : 0;
     const uint32_t view = GuestWord(base, ctx.r3.u32 + 52);
+    if (scene && view == 0 && renut::SceneUpscaleWanted()) CaptureSceneCamera(base, scene);
     if (scene && split_flag == 1) {
       // The view's matrices: +128 whole screen, +192 upper band, +256 lower.
       uint8_t* block = renut::GuestPtr(base, scene + (view << 9));

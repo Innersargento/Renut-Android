@@ -30,6 +30,7 @@
 //   resolve.cpp       resolves and depth copies
 //   patches.cpp       tessellation patch expansion
 //   swap.cpp          IssueSwap, the frame's present
+//   upscale.cpp       SGSR2 on the scene (renut_plume_sgsr2)
 //   host.cpp          PlumeGpu (the hosted video hardware) and the public API of plume_gpu.h
 //
 // All of it lives in renut::gpu. Nothing here is for other parts of the app; they use

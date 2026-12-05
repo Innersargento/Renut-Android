@@ -154,6 +154,15 @@ bool Lists::RunNative(uint32_t until) {
         f.pos += native_d3d::kPhotoWords;
         backend.resolve.NativePhoto(w);
         break;
+      case native_d3d::kOpUpscaleScene:
+        if (f.pos + native_d3d::kUpscaleSceneWords > words.size()) {
+          ++native_bad_;
+          f.pos = words.size();
+          break;
+        }
+        f.pos += native_d3d::kUpscaleSceneWords;
+        backend.upscale.NativeSceneCamera(w);
+        break;
       case native_d3d::kOpFence:
         if (f.pos + 4 > words.size()) {
           ++native_bad_;

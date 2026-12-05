@@ -87,8 +87,12 @@ enum Op : uint32_t {
   // height to copy: Photo Mode's capture (CapturePhoto). The GPU backend reads render target 0 back
   // and writes it into those rows as linear X8R8G8B8 (alpha, red, green, blue in memory order).
   kOpPhoto = 22,
+  // [op] flags (bit 0: the game's saved camera of the frame was valid), the active camera object, the view and
+  // the projection (16 floats each, row-major, host order): the camera the scene before it was drawn with, recorded
+  // at the scene's end (RecordSceneCamera) for the upscaler (gpu/targets/upscale.cpp)
+  kOpUpscaleScene = 23,
 };
-constexpr uint32_t kResolveWords = 17, kClearWords = 12, kPhotoWords = 5;
+constexpr uint32_t kResolveWords = 17, kClearWords = 12, kPhotoWords = 5, kUpscaleSceneWords = 35;
 // Bits 17-18 of a kOpShader's first word: the program of the shader object.
 constexpr uint32_t kShaderProgramShift = 17;
 
@@ -160,6 +164,13 @@ bool CallerFrames(uint32_t id, uint32_t (&frames)[kCallerFrames]);
 // GPU backend has written them. The original resolved the screen into a scratch texture and
 // untiled it with the CPU, which the host's resolves (kept on the GPU) left black. Sets r3.
 void CapturePhoto(PPCContext& ctx, uint8_t* base);
+// The scene's end (sub_8227A9F0, hooked in guest/game_fixes.cpp), before its resolves: a kOpUpscaleScene record of
+// the camera the scene was drawn with, on the main device's list. The game draws the scene with the view and
+// projection it saved at the end of the frame before (0x82FADEB0: projection, view, +0xA0 valid), or the current
+// ones (0x82FADBC0 / 0x82FADB80) when that is not valid. `job_camera`, when not null, is the view and projection
+// (32 words, host order) the scene's main view job drew with, taken from its scene block: it is sent in their place,
+// since the saved camera lags the jobs' by a frame now and then.
+void RecordSceneCamera(uint8_t* base, const uint32_t* job_camera);
 // Native sync: the GPU backend is running lists or presenting (a wait
 // meanwhile is no sign of a missing record).
 void SetExecutorBusy(bool busy);

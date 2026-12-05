@@ -168,13 +168,17 @@ bool GpuBackend::SetupContext() {
               texture_quality_ == 0 ? "full" : texture_quality_ == 1 ? "half" : "quarter");
   aniso_max_ = AnisoLevel(renut::GetSettings().plume_aniso_max.Get());
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume anisotropic filtering: up to {}x", aniso_max_);
-  targets.shadow_scale_ = 4 - uint32_t(std::clamp(renut::GetSettings().plume_shadow_quality.Get(), 0, 2));
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume shadow map resolution: {}/4 of the guest's", targets.shadow_scale_);
-  targets.internal_scale_ = 4 - uint32_t(std::clamp(renut::GetSettings().plume_internal_resolution.Get(), 0, 2));
-  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume internal resolution: {}/4 of the guest's", targets.internal_scale_);
+  targets.shadow_scale_ = Targets::ShadowScaleOption();
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume shadow map resolution: {}/{} of the guest's", targets.shadow_scale_, kScaleFull);
+  targets.target_scale_ = Targets::TargetScaleOption();
+  targets.internal_scale_ = Targets::SceneScaleOption();
+  targets.upscale_ = renut::SceneUpscaleWanted();
+  REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume internal resolution: {}/{} of the guest's{}", targets.internal_scale_,
+                  kScaleFull, targets.upscale_ ? ", the scene upscaled by SGSR2" : "");
   targets.ReadReflectionOption();
   REXLOG_CAT_INFO(rex::log::renut, "Renut: Plume water reflections: {}",
-              targets.reflection_off_ ? std::string("off") : std::format("{}/4 of the guest's", targets.reflection_scale_));
+              targets.reflection_off_ ? std::string("off")
+                                      : std::format("{}/{} of the guest's", targets.reflection_scale_, kScaleFull));
   {
     const int32_t msaa = std::clamp(renut::GetSettings().msaa.Get(), 0, 2);
     targets.msaa_samples_ = msaa == 1 ? 2u : msaa == 2 ? 4u : 1u;
@@ -365,6 +369,7 @@ void GpuBackend::ShutdownContext() {
   {
     VkDevice vk_device = static_cast<VulkanDevice*>(device_)->vk;
     patches.DestroyDepthResolve();
+    upscale.Destroy();
     if (patches.pack_pipeline_ != VK_NULL_HANDLE) vkDestroyPipeline(vk_device, patches.pack_pipeline_, nullptr);
     if (pack_layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(vk_device, pack_layout_, nullptr);
     if (pack_module_ != VK_NULL_HANDLE) vkDestroyShaderModule(vk_device, pack_module_, nullptr);

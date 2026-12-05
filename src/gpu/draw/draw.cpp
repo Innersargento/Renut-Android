@@ -400,8 +400,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
           backend.swap.depth_dump_frame_ = r.written_frame;
         }
       }
-      const uint32_t fw = uint32_t((uint64_t(fetch.size_2d.width + 1) * r.scale + 3) / 4);
-      const uint32_t fh = uint32_t((uint64_t(fetch.size_2d.height + 1) * r.scale + 3) / 4);
+      const uint32_t fw = uint32_t((uint64_t(fetch.size_2d.width + 1) * r.scale + kScaleFull - 1) / kScaleFull);
+      const uint32_t fh = uint32_t((uint64_t(fetch.size_2d.height + 1) * r.scale + kScaleFull - 1) / kScaleFull);
       // A depth resolve goes through a view that repeats the depth (see
       // Resolved::swizzled). A colour resolve already holds the channels in
       // the order its fetch swizzle expects; applying it again swapped red
@@ -1127,8 +1127,8 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
   const auto vte = regs.vte_cntl;
   const Target* extent = colors[0] ? colors[0] : depth;
   // Its size in guest pixels: a shadow map is drawn at a fraction of it.
-  const uint32_t guest_width = extent ? (extent->width * 4 + extent->scale - 1) / extent->scale : 0;
-  const uint32_t guest_height = extent ? (extent->height * 4 + extent->scale - 1) / extent->scale : 0;
+  const uint32_t guest_width = extent ? (extent->width * kScaleFull + extent->scale - 1) / extent->scale : 0;
+  const uint32_t guest_height = extent ? (extent->height * kScaleFull + extent->scale - 1) / extent->scale : 0;
   // Window offset (predicated tiling moves each band to the target's origin)
   // and the D3D9 pixel centre at integer coordinates.
   float window_x = 0.f, window_y = 0.f;
@@ -1957,12 +1957,19 @@ bool Draw::IssueDraw(xenos::PrimitiveType prim_type, uint32_t index_count,
       uint32_t(vs_all_offset_ != UINT64_MAX ? vs_all_offset_ : unused_ps_offset);
   pk.viewport = viewport;
   // A shadow map drawn at a fraction of the guest's resolution (see Target).
-  if (extent && extent->scale != 4) {
-    const float fraction = float(extent->scale) / 4.f;
+  if (extent && extent->scale != kScaleFull) {
+    const float fraction = float(extent->scale) / float(kScaleFull);
     pk.viewport.x *= fraction;
     pk.viewport.y *= fraction;
     pk.viewport.width *= fraction;
     pk.viewport.height *= fraction;
+    // The scene drawn for the upscaler moves by a fraction of its pixel each frame (Upscale). Only the draws that
+    // go through the viewport transform: a rectangle in window coordinates (a full-screen pass over a texture of the
+    // scene) would move a picture that is already moved.
+    if (extent->upscale_scene && vte.vport_x_scale_ena) {
+      pk.viewport.x += backend.upscale.jitter_x_;
+      pk.viewport.y += backend.upscale.jitter_y_;
+    }
     auto low = [&](int32_t v) { return int32_t(HostFloor(extent, uint32_t(std::max(v, 0)))); };
     auto high = [&](int32_t v) { return int32_t(HostCeil(extent, uint32_t(std::max(v, 0)))); };
     scissor_rect = RenderRect(std::min(low(scissor_rect.left), int32_t(extent->width)),

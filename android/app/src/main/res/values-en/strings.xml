@@ -136,6 +136,11 @@
     <string name="internal_resolution_full">Full · 720p</string>
     <string name="internal_resolution_three_quarters">3/4 · 540p</string>
     <string name="internal_resolution_half">Half · 360p</string>
+    <string name="settings_upscaler">Upscaler (SGSR2)</string>
+    <string name="upscaler_off">Off</string>
+    <string name="upscaler_performance">Performance · 1/2</string>
+    <string name="upscaler_balanced">Balanced · 2/3</string>
+    <string name="upscaler_quality">Quality · 3/4</string>
     <string name="settings_msaa">Antialiasing (MSAA)</string>
     <string name="msaa_off">Off</string>
     <string name="msaa_2x">2x</string>
